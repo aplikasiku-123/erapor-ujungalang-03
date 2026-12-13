@@ -1904,6 +1904,7 @@
 
     // --- E. BANK LINGKUP MATERI & TUJUAN PEMBELAJARAN (Sheet: TP & Sheet2) ---
     let SELECTED_TP_MAPEL = 'PPKN';
+    let SELECTED_LM_ID = '';
     async function renderTP(container) {
       const pid = ACTIVE_PERIOD_ID;
       const sekolah = await DB.get('sekolah', `SEK_${pid}`) || {};
@@ -1917,17 +1918,31 @@
       }
 
       const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === SELECTED_TP_MAPEL);
-      const tps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === SELECTED_TP_MAPEL);
+      const allTpsMapel = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === SELECTED_TP_MAPEL);
+
+      if (lms.length > 0) {
+        if (!lms.some(l => l.id === SELECTED_LM_ID)) {
+          SELECTED_LM_ID = lms[0].id;
+        }
+      } else {
+        SELECTED_LM_ID = '';
+      }
+
+      const activeLM = lms.find(l => l.id === SELECTED_LM_ID) || null;
+      const tps = activeLM
+        ? allTpsMapel.filter(t => t.lm_id === activeLM.id)
+        : allTpsMapel;
+      const nextTpNumber = tps.length + 1;
 
       container.innerHTML = `
         <div class="space-y-5">
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div>
               <h2 class="text-base font-bold text-slate-800">Lingkup Materi (LM) & Tujuan Pembelajaran (TP)</h2>
-              <p class="text-xs text-slate-500">Pilih mata pelajaran atau unduh/impor template Excel untuk mengisi LM & TP secara massal (semua mapel sekaligus atau per mapel).</p>
+              <p class="text-xs text-slate-500">Klik salah satu <b>Lingkup Materi</b> di sebelah kiri untuk menampilkan dan mengelola <b>Tujuan Pembelajaran (TP)</b> khusus pada LM tersebut.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <select onchange="SELECTED_TP_MAPEL = this.value; navigate('tp');" class="w-full sm:w-64 px-3.5 py-2.5 rounded-xl border border-blue-300 bg-blue-50/50 text-xs font-bold text-blue-900 focus:outline-none">
+              <select onchange="SELECTED_TP_MAPEL = this.value; SELECTED_LM_ID = ''; navigate('tp');" class="w-full sm:w-64 px-3.5 py-2.5 rounded-xl border border-blue-300 bg-blue-50/50 text-xs font-bold text-blue-900 focus:outline-none">
                 ${allMapel.map(m => `<option value="${m.kode}" ${m.kode === SELECTED_TP_MAPEL ? 'selected' : ''}>${m.nama}</option>`).join('')}
               </select>
               <button onclick="downloadTemplateTP()" class="px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition">
@@ -1941,55 +1956,68 @@
           </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <!-- Kolom Lingkup Materi (ASLM) -->
+            <!-- Kolom Lingkup Materi (Klik untuk Filter TP di Sebelah Kanan) -->
             <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-              <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <i class="fa-solid fa-layer-group text-indigo-600"></i> Daftar Lingkup Materi (Untuk ASLM)
-              </h3>
+              <div>
+                <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <i class="fa-solid fa-layer-group text-indigo-600"></i> Daftar Lingkup Materi (Klik untuk Lihat TP)
+                </h3>
+                <p class="text-[11px] text-slate-500 mt-0.5">Pilih LM di bawah ini untuk melihat TP-nya di panel kanan.</p>
+              </div>
               <form id="form-add-lm" class="flex gap-2">
-                <input name="kode_lm" placeholder="LM 1" required class="w-20 px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
-                <input name="nama" placeholder="Nama Lingkup Materi..." required class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-                <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"><i class="fa-solid fa-plus"></i></button>
+                <input name="kode_lm" placeholder="LM ${lms.length + 1}" value="LM ${lms.length + 1}" required class="w-20 px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+                <input name="nama" placeholder="Isi Lingkup Materi..." required class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" title="Tambah LM"><i class="fa-solid fa-plus"></i></button>
               </form>
-              <div class="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
-                ${lms.length === 0 ? `<div class="p-4 text-center text-xs text-slate-400">Belum ada Lingkup Materi untuk mapel ini.</div>` :
-                lms.map(lm => `
-                  <div class="p-3 flex items-center justify-between gap-2 bg-slate-50/40 text-xs">
-                    <div>
-                      <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 font-bold mr-1.5">${escapeHtml(lm.kode_lm)}</span>
-                      <span class="font-medium text-slate-700">${escapeHtml(lm.nama)}</span>
+              <div class="space-y-2">
+                ${lms.length === 0 ? `<div class="p-4 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">Belum ada Lingkup Materi untuk mapel ini.</div>` :
+                lms.map(lm => {
+                  const isSelected = lm.id === SELECTED_LM_ID;
+                  const countTpLm = allTpsMapel.filter(t => t.lm_id === lm.id).length;
+                  return `
+                    <div onclick="SELECTED_LM_ID = '${lm.id}'; navigate('tp');" class="p-3 rounded-xl border cursor-pointer transition flex items-center justify-between gap-2 text-xs ${isSelected ? 'bg-blue-50/90 border-blue-500 ring-2 ring-blue-500/20 shadow-xs' : 'bg-slate-50/50 border-slate-200 hover:border-blue-300 hover:bg-white'}">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2 mb-1">
+                          <span class="px-2 py-0.5 rounded font-bold ${isSelected ? 'bg-blue-600 text-white' : 'bg-indigo-100 text-indigo-700'}">${escapeHtml(lm.kode_lm)}</span>
+                          <span class="text-[11px] font-semibold ${isSelected ? 'text-blue-700' : 'text-slate-400'}">${countTpLm} TP</span>
+                        </div>
+                        <div class="font-semibold ${isSelected ? 'text-slate-900' : 'text-slate-700'} leading-snug">${escapeHtml(lm.nama)}</div>
+                      </div>
+                      <button type="button" onclick="event.stopPropagation(); deleteLM('${lm.id}')" class="text-rose-500 hover:text-rose-700 p-1.5 shrink-0" title="Hapus LM"><i class="fa-solid fa-trash"></i></button>
                     </div>
-                    <button onclick="deleteLM('${lm.id}')" class="text-rose-500 hover:text-rose-700 p-1"><i class="fa-solid fa-trash"></i></button>
-                  </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
             </div>
 
-            <!-- Kolom Tujuan Pembelajaran (Formatif & Deskripsi Rapor) -->
+            <!-- Kolom Tujuan Pembelajaran (Hanya Menampilkan TP milik LM yang Diklik) -->
             <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-              <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <i class="fa-solid fa-bullseye text-blue-600"></i> Daftar Tujuan Pembelajaran (Untuk Formatif & Deskripsi)
-              </h3>
-              <form id="form-add-tp" class="space-y-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
-                <div class="grid grid-cols-2 gap-2">
-                  <input name="kode_tp" placeholder="Kode (Misal: TP.1)" required class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
-                  <select name="lm_id" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs">
-                    <option value="">-- Terkait Lingkup Materi (Opsional) --</option>
-                    ${lms.map(l => `<option value="${l.id}">${escapeHtml(l.kode_lm)} - ${escapeHtml(l.nama)}</option>`).join('')}
-                  </select>
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <h3 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                    <i class="fa-solid fa-bullseye text-blue-600"></i>
+                    ${activeLM ? `Tujuan Pembelajaran pada ${escapeHtml(activeLM.kode_lm)}` : 'Daftar Tujuan Pembelajaran (TP)'}
+                  </h3>
+                  ${activeLM ? `<p class="text-[11px] text-blue-700 font-medium mt-0.5">${escapeHtml(activeLM.nama)}</p>` : `<p class="text-[11px] text-slate-500 mt-0.5">Tambahkan Lingkup Materi di sebelah kiri terlebih dahulu.</p>`}
                 </div>
-                <div class="flex gap-2">
-                  <input name="deskripsi" placeholder="Tulis rumusan Tujuan Pembelajaran (diawali kata kerja operasional)..." required class="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs" />
+                <span class="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold text-[11px] self-start sm:self-auto">${tps.length} TP</span>
+              </div>
+
+              <form id="form-add-tp" class="space-y-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
+                <input type="hidden" name="lm_id" value="${activeLM ? activeLM.id : ''}" />
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input name="kode_tp" placeholder="TP.${nextTpNumber}" value="TP.${nextTpNumber}" required class="w-full sm:w-24 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+                  <input name="deskripsi" placeholder="${activeLM ? `Tulis TP untuk ${escapeHtml(activeLM.kode_lm)}...` : 'Tulis rumusan Tujuan Pembelajaran...'}" required class="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs" />
                   <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shrink-0">Tambah TP</button>
                 </div>
               </form>
 
               <div class="space-y-2">
-                ${tps.length === 0 ? `<div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">Belum ada Tujuan Pembelajaran. Tambahkan TP agar kolom penilaian formatif muncul.</div>` :
-                tps.map(tp => `
+                ${tps.length === 0 ? `<div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">${activeLM ? `Belum ada Tujuan Pembelajaran untuk ${escapeHtml(activeLM.kode_lm)}. Silakan tambah di atas.` : 'Belum ada Tujuan Pembelajaran.'}</div>` :
+                tps.map((tp, idx) => `
                   <div class="p-3 rounded-xl border border-slate-200/80 flex items-start justify-between gap-3 text-xs hover:border-blue-300 transition">
                     <div>
-                      <span class="inline-block px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mb-1">${escapeHtml(tp.kode_tp)}</span>
+                      <span class="inline-block px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mb-1">TP.${idx + 1}</span>
                       <p class="text-slate-700 leading-relaxed">${escapeHtml(tp.deskripsi)}</p>
                     </div>
                     <button onclick="deleteTP('${tp.id}')" class="text-rose-500 hover:text-rose-700 p-1.5"><i class="fa-solid fa-trash"></i></button>
@@ -2004,13 +2032,15 @@
       document.getElementById('form-add-lm').onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const newLmId = `LM_${pid}_${SELECTED_TP_MAPEL}_${Date.now()}`;
         await DB.put('lingkup_materi', {
-          id: `LM_${pid}_${SELECTED_TP_MAPEL}_${Date.now()}`,
+          id: newLmId,
           tahun_id: pid,
           mapel_kode: SELECTED_TP_MAPEL,
           kode_lm: fd.get('kode_lm'),
           nama: fd.get('nama')
         });
+        SELECTED_LM_ID = newLmId;
         showToast('Lingkup Materi ditambahkan.');
         renderTP(container);
       };
@@ -2022,7 +2052,7 @@
           id: `TP_${pid}_${SELECTED_TP_MAPEL}_${Date.now()}`,
           tahun_id: pid,
           mapel_kode: SELECTED_TP_MAPEL,
-          lm_id: fd.get('lm_id'),
+          lm_id: fd.get('lm_id') || SELECTED_LM_ID || '',
           kode_tp: fd.get('kode_tp'),
           deskripsi: fd.get('deskripsi'),
           aktif: true
@@ -2034,11 +2064,21 @@
 
     async function deleteLM(id) {
       await DB.delete('lingkup_materi', id);
+      if (SELECTED_LM_ID === id) SELECTED_LM_ID = '';
       showToast('Lingkup Materi dihapus.');
       navigate('tp');
     }
     async function deleteTP(id) {
+      const target = await DB.get('tujuan_pembelajaran', id);
       await DB.delete('tujuan_pembelajaran', id);
+      if (target && target.lm_id) {
+        const pid = ACTIVE_PERIOD_ID;
+        const siblings = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === target.mapel_kode && x.lm_id === target.lm_id);
+        for (let i = 0; i < siblings.length; i++) {
+          siblings[i].kode_tp = `TP.${i + 1}`;
+          await DB.put('tujuan_pembelajaran', siblings[i]);
+        }
+      }
       showToast('Tujuan Pembelajaran dihapus.');
       navigate('tp');
     }
@@ -2054,55 +2094,74 @@
       const sekolah = await DB.get('sekolah', `SEK_${pid}`) || {};
       const activeMapels = getActiveMapelList(sekolah.kelas);
       const allMapel = [
-        ...AGAMA_MAPEL.map(a => ({ kode: a.kode, nama: a.nama })),
-        ...activeMapels.filter(m => !m.isAgama).map(m => ({ kode: m.kode, nama: m.nama }))
+        ...AGAMA_MAPEL.map(a => ({ kode: a.kode, nama: a.nama, tab: a.agama })),
+        ...activeMapels.filter(m => !m.isAgama).map(m => ({ kode: m.kode, nama: m.nama, tab: m.nama.replace(/[:\\/?*\[\]]/g, '').slice(0, 31) }))
       ];
 
       const existingLMs = await DB.getAll('lingkup_materi', pid);
       const existingTPs = await DB.getAll('tujuan_pembelajaran', pid);
 
-      // Sheet 1: Lingkup Materi (LM)
-      const lmHeaders = ['Kode Mapel', 'Nama Mata Pelajaran', 'Kode LM', 'Deskripsi Lingkup Materi'];
-      const lmRows = existingLMs.length > 0
-        ? existingLMs.map(l => {
-            const m = allMapel.find(x => x.kode === l.mapel_kode);
-            return [l.mapel_kode, m?.nama || l.mapel_kode, l.kode_lm, l.nama];
-          })
-        : allMapel.map(m => [m.kode, m.nama, 'LM 1', `Lingkup Materi 1 ${m.nama}`]);
-
-      // Sheet 2: Tujuan Pembelajaran (TP)
-      const tpHeaders = ['Kode Mapel', 'Nama Mata Pelajaran', 'Kode LM (Opsional)', 'Kode TP', 'Rumusan Tujuan Pembelajaran'];
-      const tpRows = existingTPs.length > 0
-        ? existingTPs.map(t => {
-            const m = allMapel.find(x => x.kode === t.mapel_kode);
-            const lm = existingLMs.find(x => x.id === t.lm_id);
-            return [t.mapel_kode, m?.nama || t.mapel_kode, lm?.kode_lm || '', t.kode_tp, t.deskripsi];
-          })
-        : allMapel.flatMap(m => [
-            [m.kode, m.nama, 'LM 1', 'TP.1', `Memahami konsep dasar pada mata pelajaran ${m.nama}`],
-            [m.kode, m.nama, 'LM 1', 'TP.2', `Menerapkan keterampilan dan pemecahan masalah pada ${m.nama}`]
-          ]);
-
-      // Sheet 3: Referensi Kode Mapel
-      const refHeaders = ['Kode Mapel (Wajib Sama Persis)', 'Nama Mata Pelajaran'];
-      const refRows = allMapel.map(m => [m.kode, m.nama]);
-
       const wb = XLSX.utils.book_new();
+      const maxCols = 5; // LM 1 s.d. LM 5 (B1:F1)
+      const maxTpRows = 5; // TP1 s.d. TP5 (A3:A7)
 
-      const wsTP = XLSX.utils.aoa_to_sheet([tpHeaders, ...tpRows]);
-      wsTP['!cols'] = [{ wch: 16 }, { wch: 34 }, { wch: 18 }, { wch: 12 }, { wch: 68 }];
-      XLSX.utils.book_append_sheet(wb, wsTP, 'TUJUAN_PEMBELAJARAN');
+      const thinBorder = {
+        top: { style: 'thin', color: { rgb: '334155' } },
+        bottom: { style: 'thin', color: { rgb: '334155' } },
+        left: { style: 'thin', color: { rgb: '334155' } },
+        right: { style: 'thin', color: { rgb: '334155' } }
+      };
 
-      const wsLM = XLSX.utils.aoa_to_sheet([lmHeaders, ...lmRows]);
-      wsLM['!cols'] = [{ wch: 16 }, { wch: 34 }, { wch: 12 }, { wch: 55 }];
-      XLSX.utils.book_append_sheet(wb, wsLM, 'LINGKUP_MATERI');
+      allMapel.forEach(m => {
+        // Baris 1: Nomor (A1:A2 merged) | LM 1 | LM 2 | LM 3 | LM 4 | LM 5
+        const row1Header = ['Nomor'];
+        for (let c = 1; c <= maxCols; c++) row1Header.push(`LM ${c}`);
 
-      const wsRef = XLSX.utils.aoa_to_sheet([refHeaders, ...refRows]);
-      wsRef['!cols'] = [{ wch: 28 }, { wch: 42 }];
-      XLSX.utils.book_append_sheet(wb, wsRef, 'REFERENSI_KODE_MAPEL');
+        // Baris 2: A2 kosong (hasil merge A1:A2) | B2:F2 kosong siap diisi LM 1 s.d. LM 5
+        const row2IsiLM = [''];
+        for (let c = 0; c < maxCols; c++) row2IsiLM.push('');
 
-      XLSX.writeFile(wb, `Template_LM_dan_TP_Semua_Mapel_${pid}.xlsx`);
-      showToast('Template Excel LM & TP berhasil diunduh!');
+        // Baris 3 - 7: A3='TP1' s.d. A7='TP5' | B3:F7 kosong siap diisi TP
+        const tpMatrix = Array.from({ length: maxTpRows }, (_, rIdx) => [
+          `TP${rIdx + 1}`,
+          ...Array(maxCols).fill('')
+        ]);
+
+        const aoa = [row1Header, row2IsiLM, ...tpMatrix];
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+        // Merge A1 dan A2 untuk label "Nomor"
+        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 1, c: 0 } }];
+
+        // Styling header, border & wrapText agar rapi saat dibuka di Excel
+        for (let R = 0; R < aoa.length; R++) {
+          for (let C = 0; C <= maxCols; C++) {
+            const ref = XLSX.utils.encode_cell({ r: R, c: C });
+            if (!ws[ref]) ws[ref] = { t: 's', v: '' };
+            const isHeader = R === 0 || C === 0;
+            const isLmRow = R === 1 && C > 0;
+            ws[ref].s = {
+              font: { name: 'Calibri', sz: 10, bold: isHeader || isLmRow, color: { rgb: '0F172A' } },
+              fill: isHeader
+                ? { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } }
+                : (isLmRow ? { patternType: 'solid', fgColor: { rgb: 'EFF6FF' } } : undefined),
+              border: thinBorder,
+              alignment: {
+                horizontal: (R === 0 || C === 0) ? 'center' : 'left',
+                vertical: 'center',
+                wrapText: true
+              }
+            };
+          }
+        }
+
+        ws['!cols'] = [{ wch: 10 }, ...Array(maxCols).fill({ wch: 36 })];
+        ws['!rows'] = [{ hpt: 22 }, { hpt: 32 }, ...Array(maxTpRows).fill({ hpt: 38 })];
+        XLSX.utils.book_append_sheet(wb, ws, m.tab);
+      });
+
+      XLSX.writeFile(wb, `Template_LM_dan_TP_Per_Mapel_${pid}.xlsx`);
+      showToast('Template Excel (LM 1–5 & TP1–TP5) berhasil diunduh!');
     }
 
     async function importTemplateTP(event) {
@@ -2119,10 +2178,24 @@
         const arrayBuffer = await file.arrayBuffer();
         const wb = XLSX.read(arrayBuffer, { type: 'array' });
 
-        const validMapelCodes = new Set([
-          ...AGAMA_MAPEL.map(a => a.kode),
-          ...MAPEL_LIST.filter(m => !m.isAgama).map(m => m.kode)
-        ]);
+        const resolveMapelFromSheetName = (sName) => {
+          const n = String(sName || '').trim().toLowerCase();
+          if (!n) return '';
+          if (n === 'islam' || n.includes('agama islam') || n === 'pai') return 'AGAMA_ISLAM';
+          if (n === 'kristen' || n.includes('agama kristen')) return 'AGAMA_KRISTEN';
+          if (n === 'katolik' || n.includes('katholik')) return 'AGAMA_KATOLIK';
+          if (n.includes('pancasila') || n === 'ppkn') return 'PPKN';
+          if (n.includes('indonesia') || n === 'bin') return 'BIND';
+          if (n.includes('matematika') || n === 'mat') return 'MTK';
+          if (n.includes('ipas') || n.includes('alam dan sosial')) return 'IPAS';
+          if (n.includes('musik')) return 'SMUS';
+          if (n.includes('rupa')) return 'SRUP';
+          if (n.includes('jasmani') || n.includes('pjok')) return 'PJOK';
+          if (n.includes('jawa')) return 'BJAWA';
+          if (n.includes('inggris')) return 'BING';
+          if (n.includes('koding')) return 'KODING';
+          return '';
+        };
 
         const existingLMs = await DB.getAll('lingkup_materi', pid);
         const existingTPs = await DB.getAll('tujuan_pembelajaran', pid);
@@ -2130,65 +2203,71 @@
         let lmCount = 0;
         let tpCount = 0;
 
-        // 1. Proses Sheet LINGKUP_MATERI jika ada
-        if (wb.SheetNames.includes('LINGKUP_MATERI')) {
-          const lmJson = XLSX.utils.sheet_to_json(wb.Sheets['LINGKUP_MATERI'], { defval: '' });
-          for (let i = 0; i < lmJson.length; i++) {
-            const r = lmJson[i];
-            const kodeMapel = String(r['Kode Mapel'] ?? '').trim().toUpperCase();
-            const kodeLm = String(r['Kode LM'] ?? '').trim();
-            const namaLm = String(r['Deskripsi Lingkup Materi'] ?? r['Nama Lingkup Materi'] ?? '').trim();
+        for (const sheetName of wb.SheetNames) {
+          const kodeMapel = resolveMapelFromSheetName(sheetName);
+          if (!kodeMapel) continue;
 
-            if (!validMapelCodes.has(kodeMapel) || !kodeLm || !namaLm) continue;
+          // Baca matrix sel mentah (Baris 1: Nomor | LM 1 | LM 2 ..., Baris 2: Isi LM, Baris 3 dst: TP)
+          const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
+          if (!aoa || aoa.length < 2) continue;
 
-            const found = existingLMs.find(x => x.mapel_kode === kodeMapel && x.kode_lm.toUpperCase() === kodeLm.toUpperCase());
+          const headerRow = aoa[0] || [];
+          const lmDescRow = aoa[1] || [];
+
+          for (let colIdx = 1; colIdx < headerRow.length; colIdx++) {
+            const rawHeaderLM = String(headerRow[colIdx] || '').trim();
+            const isiLM = String(lmDescRow[colIdx] || '').trim();
+
+            // Kumpulkan semua TP di kolom ini (mulai baris indeks 2 / baris Excel ke-3 ke bawah)
+            const colTPs = [];
+            for (let rowIdx = 2; rowIdx < aoa.length; rowIdx++) {
+              const tpText = String((aoa[rowIdx] || [])[colIdx] || '').trim();
+              if (tpText) colTPs.push(tpText);
+            }
+
+            // Lewati kolom LM jika isi LM maupun daftar TP-nya kosong
+            if (!isiLM && colTPs.length === 0) continue;
+
+            const kodeLm = rawHeaderLM || `LM ${colIdx}`;
+            const namaLm = isiLM || `Lingkup Materi ${colIdx}`;
+            const foundLm = existingLMs.find(x => x.mapel_kode === kodeMapel && x.kode_lm.toUpperCase() === kodeLm.toUpperCase());
+
             const lmObj = {
-              id: found ? found.id : `LM_${pid}_${kodeMapel}_${Date.now()}_${i}`,
+              id: foundLm ? foundLm.id : `LM_${pid}_${kodeMapel}_${Date.now()}_${colIdx}_${lmCount}`,
               tahun_id: pid,
               mapel_kode: kodeMapel,
               kode_lm: kodeLm,
               nama: namaLm
             };
             await DB.put('lingkup_materi', lmObj);
-            if (!found) existingLMs.push(lmObj);
+            if (!foundLm) existingLMs.push(lmObj);
             lmCount++;
+
+            // Reset nomor TP mulai dari TP.1 untuk setiap Lingkup Materi (LM)
+            let lmTpSeq = existingTPs.filter(x => x.mapel_kode === kodeMapel && x.lm_id === lmObj.id).length;
+
+            for (let t = 0; t < colTPs.length; t++) {
+              const deskripsi = colTPs[t];
+              const foundTp = existingTPs.find(x => x.mapel_kode === kodeMapel && x.lm_id === lmObj.id && x.deskripsi.toLowerCase() === deskripsi.toLowerCase());
+              if (!foundTp) lmTpSeq++;
+              const tpObj = {
+                id: foundTp ? foundTp.id : `TP_${pid}_${kodeMapel}_${Date.now()}_${colIdx}_${t}_${tpCount}`,
+                tahun_id: pid,
+                mapel_kode: kodeMapel,
+                lm_id: lmObj.id,
+                kode_tp: foundTp ? foundTp.kode_tp : `TP.${lmTpSeq}`,
+                deskripsi,
+                aktif: true
+              };
+              await DB.put('tujuan_pembelajaran', tpObj);
+              if (!foundTp) existingTPs.push(tpObj);
+              tpCount++;
+            }
           }
         }
 
-        // 2. Proses Sheet TUJUAN_PEMBELAJARAN (atau sheet pertama)
-        const tpSheetName = wb.SheetNames.includes('TUJUAN_PEMBELAJARAN') ? 'TUJUAN_PEMBELAJARAN' : wb.SheetNames[0];
-        const tpJson = XLSX.utils.sheet_to_json(wb.Sheets[tpSheetName], { defval: '' });
-
-        for (let i = 0; i < tpJson.length; i++) {
-          const r = tpJson[i];
-          const kodeMapel = String(r['Kode Mapel'] ?? '').trim().toUpperCase();
-          const kodeLmRef = String(r['Kode LM (Opsional)'] ?? r['Kode LM'] ?? '').trim();
-          const kodeTp = String(r['Kode TP'] ?? '').trim();
-          const deskripsi = String(r['Rumusan Tujuan Pembelajaran'] ?? r['Deskripsi TP'] ?? '').trim();
-
-          if (!validMapelCodes.has(kodeMapel) || !kodeTp || !deskripsi) continue;
-
-          const matchedLm = kodeLmRef
-            ? existingLMs.find(x => x.mapel_kode === kodeMapel && x.kode_lm.toUpperCase() === kodeLmRef.toUpperCase())
-            : null;
-
-          const foundTp = existingTPs.find(x => x.mapel_kode === kodeMapel && x.kode_tp.toUpperCase() === kodeTp.toUpperCase());
-          const tpObj = {
-            id: foundTp ? foundTp.id : `TP_${pid}_${kodeMapel}_${Date.now()}_${i}`,
-            tahun_id: pid,
-            mapel_kode: kodeMapel,
-            lm_id: matchedLm ? matchedLm.id : (foundTp?.lm_id || ''),
-            kode_tp: kodeTp,
-            deskripsi,
-            aktif: true
-          };
-          await DB.put('tujuan_pembelajaran', tpObj);
-          if (!foundTp) existingTPs.push(tpObj);
-          tpCount++;
-        }
-
         if (lmCount === 0 && tpCount === 0) {
-          showToast('Tidak ada data LM/TP valid yang diimpor. Periksa kolom Kode Mapel.', 'error');
+          showToast('Tidak ada data LM/TP yang terisi di tab mata pelajaran.', 'error');
         } else {
           showToast(`Berhasil mengimpor ${lmCount} Lingkup Materi & ${tpCount} Tujuan Pembelajaran!`);
           navigate('tp');
@@ -2215,7 +2294,31 @@
       const kktp = datum.kktp?.[kktpKey] ?? 70;
 
       const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === mapelKode);
-      const tps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
+      const rawTps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
+
+      // Kelompokkan TP berdasarkan masing-masing LM (LM 1 -> TP-nya, LM 2 -> TP-nya, dst.)
+      const formatifGroups = [];
+      const assignedTpIds = new Set();
+      lms.forEach(lm => {
+        const groupTps = rawTps.filter(tp => tp.lm_id === lm.id);
+        groupTps.forEach(tp => assignedTpIds.add(tp.id));
+        if (groupTps.length > 0) {
+          formatifGroups.push({
+            kode: lm.kode_lm,
+            nama: lm.nama,
+            tps: groupTps
+          });
+        }
+      });
+      const ungroupedTps = rawTps.filter(tp => !assignedTpIds.has(tp.id));
+      if (ungroupedTps.length > 0) {
+        formatifGroups.push({
+          kode: 'Formatif',
+          nama: 'Tujuan Pembelajaran Umum',
+          tps: ungroupedTps
+        });
+      }
+      const tps = formatifGroups.flatMap(g => g.tps);
 
       const formRecords = await DB.getAll('penilaian_formatif', pid);
       const aslmRecords = await DB.getAll('penilaian_aslm', pid);
@@ -2236,7 +2339,7 @@
               </p>
             </div>
             <div class="flex flex-wrap gap-2">
-              <button onclick="SELECTED_TP_MAPEL='${mapelKode}'; navigate('tp');" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+              <button onclick="SELECTED_TP_MAPEL='${mapelKode}'; SELECTED_LM_ID=''; navigate('tp');" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
                 <i class="fa-solid fa-list-check mr-1"></i> Atur TP / LM (${tps.length} TP, ${lms.length} LM)
               </button>
               <button onclick="downloadTemplateNilaiMapel('${mapelKode}', '${escapeHtml(mapelNama)}', '${filterAgama || ''}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition">
@@ -2267,7 +2370,7 @@
               <div>
                 <b>Perhatian:</b> Belum ada Tujuan Pembelajaran (TP) atau Lingkup Materi (LM) untuk mata pelajaran ini. Anda tetap bisa mengisi nilai ASAS, namun disarankan menambahkan TP terlebih dahulu agar deskripsi otomatis berfungsi.
               </div>
-              <button onclick="SELECTED_TP_MAPEL='${mapelKode}'; navigate('tp');" class="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold shrink-0">Tambah TP</button>
+              <button onclick="SELECTED_TP_MAPEL='${mapelKode}'; SELECTED_LM_ID=''; navigate('tp');" class="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold shrink-0">Tambah TP</button>
             </div>
           ` : ''}
 
@@ -2278,17 +2381,20 @@
                   <tr class="bg-slate-800 text-white text-[11px] uppercase">
                     <th rowspan="2" class="px-3 py-2.5 border border-slate-700 w-10 text-center">No</th>
                     <th rowspan="2" class="px-3 py-2.5 border border-slate-700 min-w-[170px] text-left sticky left-0 bg-slate-800 z-10">Nama Peserta Didik</th>
-                    ${tps.length > 0 ? `<th colspan="${tps.length + 1}" class="px-3 py-2 border border-slate-700 bg-blue-900 text-center">Asesmen Formatif (Tujuan Pembelajaran)</th>` : ''}
-                    ${lms.length > 0 ? `<th colspan="${lms.length + 1}" class="px-3 py-2 border border-slate-700 bg-indigo-900 text-center">Sumatif Lingkup Materi (ASLM)</th>` : ''}
+                    ${formatifGroups.map((grp, gIdx) => `
+                      <th colspan="${grp.tps.length}" class="px-2.5 py-2 border border-slate-700 ${gIdx % 2 === 0 ? 'bg-blue-900' : 'bg-sky-900'} text-center" title="${escapeHtml(grp.nama)}">
+                        <div>${escapeHtml(grp.kode)}</div>
+                        <div class="text-[9px] font-normal normal-case text-blue-200 truncate max-w-[160px] mx-auto">${escapeHtml(grp.nama)}</div>
+                      </th>
+                    `).join('')}
+                    ${tps.length > 0 ? `<th rowspan="2" class="px-2 py-2 border border-slate-700 bg-blue-950 text-blue-200 text-center w-14">Rata Form</th>` : ''}
+                    <th rowspan="2" class="px-3 py-2.5 border border-slate-700 bg-indigo-900 w-20 text-center">ASLM</th>
                     <th rowspan="2" class="px-3 py-2.5 border border-slate-700 bg-purple-900 w-20 text-center">ASAS</th>
                     <th rowspan="2" class="px-3 py-2.5 border border-slate-700 bg-emerald-800 w-20 text-center">Nilai Rapor</th>
                     <th rowspan="2" class="px-3 py-2.5 border border-slate-700 min-w-[290px] text-left">Deskripsi Capaian Kompetensi (Otomatis / Bisa Diedit)</th>
                   </tr>
                   <tr class="bg-slate-700 text-slate-200 text-[10px]">
-                    ${tps.map(tp => `<th class="px-2 py-1.5 border border-slate-600 text-center min-w-[60px]" title="${escapeHtml(tp.deskripsi)}">${escapeHtml(tp.kode_tp)}</th>`).join('')}
-                    ${tps.length > 0 ? `<th class="px-2 py-1.5 border border-slate-600 bg-blue-950 text-blue-200 text-center">Rata</th>` : ''}
-                    ${lms.map(lm => `<th class="px-2 py-1.5 border border-slate-600 text-center min-w-[60px]" title="${escapeHtml(lm.nama)}">${escapeHtml(lm.kode_lm)}</th>`).join('')}
-                    ${lms.length > 0 ? `<th class="px-2 py-1.5 border border-slate-600 bg-indigo-950 text-indigo-200 text-center">Rata</th>` : ''}
+                    ${formatifGroups.flatMap(grp => grp.tps.map((tp, tIdx) => `<th class="px-2 py-1.5 border border-slate-600 text-center min-w-[60px]" title="${escapeHtml(tp.deskripsi)}">TP.${tIdx + 1}</th>`)).join('')}
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-200">
@@ -2299,8 +2405,12 @@
                     const aRec = asasRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode)?.nilai ?? '';
                     const rRec = raporRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode) || {};
 
+                    const aslmSingleVal = lRec['SINGLE_ASLM'] !== undefined
+                      ? (lRec['SINGLE_ASLM'] ?? '')
+                      : (CalcEngine.avg(lms.map(lm => lRec[lm.id])) !== null ? Math.round(CalcEngine.avg(lms.map(lm => lRec[lm.id]))) : '');
+
                     const avgForm = CalcEngine.avg(tps.map(tp => fRec[tp.id]));
-                    const avgAslm = CalcEngine.avg(lms.map(lm => lRec[lm.id]));
+                    const avgAslm = aslmSingleVal !== '' && aslmSingleVal !== null && !isNaN(Number(aslmSingleVal)) ? Number(aslmSingleVal) : null;
                     const finalScore = CalcEngine.computeFinalScore(avgForm, avgAslm, aRec, datum);
                     const autoDesc = rRec.deskripsi !== undefined ? rRec.deskripsi : CalcEngine.generateAutoDescription(s.nama, tps, fRec, kktp);
 
@@ -2316,12 +2426,9 @@
                         }).join('')}
                         ${tps.length > 0 ? `<td id="avg-form-${s.id}" class="px-2 py-2 border-r border-slate-200 text-center font-bold bg-blue-50/50 text-blue-800">${avgForm !== null ? avgForm.toFixed(1) : '-'}</td>` : ''}
 
-                        ${lms.map(lm => {
-                          const v = lRec[lm.id] ?? '';
-                          const low = v !== '' && Number(v) < kktp ? 'cell-below-kktp' : '';
-                          return `<td class="p-1 border-r border-slate-200"><input type="number" min="0" max="100" value="${v}" onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASLM', '${lm.id}', this.value)" class="cell-input ${low}" /></td>`;
-                        }).join('')}
-                        ${lms.length > 0 ? `<td id="avg-aslm-${s.id}" class="px-2 py-2 border-r border-slate-200 text-center font-bold bg-indigo-50/50 text-indigo-800">${avgAslm !== null ? avgAslm.toFixed(1) : '-'}</td>` : ''}
+                        <td class="p-1 border-r border-slate-200">
+                          <input type="number" min="0" max="100" value="${aslmSingleVal}" onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASLM', 'SINGLE_ASLM', this.value)" class="cell-input ${aslmSingleVal !== '' && Number(aslmSingleVal) < kktp ? 'cell-below-kktp' : ''}" />
+                        </td>
 
                         <td class="p-1 border-r border-slate-200">
                           <input type="number" min="0" max="100" value="${aRec}" onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASAS', null, this.value)" class="cell-input ${aRec !== '' && Number(aRec) < kktp ? 'cell-below-kktp' : ''}" />
@@ -2392,7 +2499,9 @@
       const aRec = (await DB.get('penilaian_asas', `ASAS_${pid}_${mapelKode}_${siswaId}`))?.nilai ?? null;
 
       const avgForm = CalcEngine.avg(tps.map(tp => fRec[tp.id]));
-      const avgAslm = CalcEngine.avg(lms.map(lm => lRec[lm.id]));
+      const avgAslm = lRec['SINGLE_ASLM'] !== undefined
+        ? (lRec['SINGLE_ASLM'] !== null && lRec['SINGLE_ASLM'] !== '' && !isNaN(Number(lRec['SINGLE_ASLM'])) ? Number(lRec['SINGLE_ASLM']) : null)
+        : CalcEngine.avg(lms.map(lm => lRec[lm.id]));
       const finalScore = CalcEngine.computeFinalScore(avgForm, avgAslm, aRec, datum);
 
       const rapId = `RAP_${pid}_${mapelKode}_${siswaId}`;
@@ -2415,9 +2524,6 @@
       // Update tampilan sel langsung tanpa reload penuh
       const elAvgF = document.getElementById(`avg-form-${siswaId}`);
       if (elAvgF) elAvgF.textContent = avgForm !== null ? avgForm.toFixed(1) : '-';
-
-      const elAvgL = document.getElementById(`avg-aslm-${siswaId}`);
-      if (elAvgL) elAvgL.textContent = avgAslm !== null ? avgAslm.toFixed(1) : '-';
 
       const elFinal = document.getElementById(`final-${siswaId}`);
       if (elFinal) {
@@ -2466,48 +2572,125 @@
       }
 
       const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === mapelKode);
-      const tps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
+      const rawTps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
       const formRecords = await DB.getAll('penilaian_formatif', pid);
       const aslmRecords = await DB.getAll('penilaian_aslm', pid);
       const asasRecords = await DB.getAll('penilaian_asas', pid);
 
-      // Susun Header Dinamis: No, NIS, Nama Siswa, [TP.1..TP.n], [LM 1..LM n], ASAS
-      const headers = ['No', 'NIS', 'Nama Peserta Didik'];
-      tps.forEach(tp => {
-        headers.push(`${tp.kode_tp} (Formatif)`);
-      });
+      // Kelompokkan TP per LM persis seperti tampilan tabel penilaian di web
+      const formatifGroups = [];
+      const assignedTpIds = new Set();
       lms.forEach(lm => {
-        headers.push(`${lm.kode_lm} (ASLM)`);
+        const groupTps = rawTps.filter(tp => tp.lm_id === lm.id);
+        groupTps.forEach(tp => assignedTpIds.add(tp.id));
+        if (groupTps.length > 0) {
+          formatifGroups.push({
+            kode: lm.kode_lm,
+            nama: lm.nama,
+            tps: groupTps
+          });
+        }
       });
-      headers.push('ASAS');
+      const ungroupedTps = rawTps.filter(tp => !assignedTpIds.has(tp.id));
+      if (ungroupedTps.length > 0) {
+        formatifGroups.push({
+          kode: 'Formatif',
+          nama: 'Tujuan Pembelajaran Umum',
+          tps: ungroupedTps
+        });
+      }
+      const orderedTps = formatifGroups.flatMap(g => g.tps);
+
+      // Susun Header 2 Baris (Baris 1: Kelompok LM, Baris 2: Kode TP & Kode LM)
+      const row1 = ['No', 'NIS', 'Nama Peserta Didik'];
+      const row2 = ['', '', ''];
+      const merges = [
+        { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } },
+        { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } },
+        { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } }
+      ];
+
+      let colCursor = 3;
+      formatifGroups.forEach(grp => {
+        const startC = colCursor;
+        grp.tps.forEach((tp, idx) => {
+          row1.push(idx === 0 ? `${grp.kode} - ${grp.nama}` : '');
+          row2.push(`TP.${idx + 1}`);
+          colCursor++;
+        });
+        if (grp.tps.length > 1) {
+          merges.push({ s: { r: 0, c: startC }, e: { r: 0, c: colCursor - 1 } });
+        }
+      });
+
+      const aslmColIdx = colCursor++;
+      row1.push('ASLM');
+      row2.push('');
+      merges.push({ s: { r: 0, c: aslmColIdx }, e: { r: 1, c: aslmColIdx } });
+
+      const asasColIdx = colCursor;
+      row1.push('ASAS');
+      row2.push('');
+      merges.push({ s: { r: 0, c: asasColIdx }, e: { r: 1, c: asasColIdx } });
 
       // Baris data siswa (menyertakan nilai existing jika sudah pernah diisi)
       const rows = siswa.map((s, idx) => {
         const fRec = formRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode)?.nilai || {};
         const lRec = aslmRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode)?.nilai || {};
         const aRec = asasRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode)?.nilai ?? '';
+        const aslmVal = lRec['SINGLE_ASLM'] !== undefined
+          ? (lRec['SINGLE_ASLM'] ?? '')
+          : (CalcEngine.avg(lms.map(lm => lRec[lm.id])) !== null ? Math.round(CalcEngine.avg(lms.map(lm => lRec[lm.id]))) : '');
 
         const row = [idx + 1, s.nis, s.nama];
-        tps.forEach(tp => {
+        orderedTps.forEach(tp => {
           row.push(fRec[tp.id] !== null && fRec[tp.id] !== undefined ? fRec[tp.id] : '');
         });
-        lms.forEach(lm => {
-          row.push(lRec[lm.id] !== null && lRec[lm.id] !== undefined ? lRec[lm.id] : '');
-        });
+        row.push(aslmVal);
         row.push(aRec !== null && aRec !== undefined ? aRec : '');
         return row;
       });
 
       const wb = XLSX.utils.book_new();
+      const aoa = [row1, row2, ...rows];
+      const wsInput = XLSX.utils.aoa_to_sheet(aoa);
+      wsInput['!merges'] = merges;
 
-      // Sheet 1: Input Nilai
-      const wsInput = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+      const thinBorder = {
+        top: { style: 'thin', color: { rgb: '334155' } },
+        bottom: { style: 'thin', color: { rgb: '334155' } },
+        left: { style: 'thin', color: { rgb: '334155' } },
+        right: { style: 'thin', color: { rgb: '334155' } }
+      };
+
+      const totalCols = row1.length;
+      for (let R = 0; R < aoa.length; R++) {
+        for (let C = 0; C < totalCols; C++) {
+          const ref = XLSX.utils.encode_cell({ r: R, c: C });
+          if (!wsInput[ref]) wsInput[ref] = { t: 's', v: '' };
+          const isHeader = R <= 1;
+          wsInput[ref].s = {
+            font: { name: 'Calibri', sz: 10, bold: isHeader, color: { rgb: isHeader ? 'FFFFFF' : '0F172A' } },
+            fill: isHeader
+              ? { patternType: 'solid', fgColor: { rgb: R === 0 ? '1E3A8A' : '334155' } }
+              : undefined,
+            border: thinBorder,
+            alignment: {
+              horizontal: (!isHeader && C === 2) ? 'left' : 'center',
+              vertical: 'center',
+              wrapText: true
+            }
+          };
+        }
+      }
+
+      wsInput['!rows'] = [{ hpt: 28 }, { hpt: 22 }];
       wsInput['!cols'] = [
         { wch: 5 },
         { wch: 14 },
-        { wch: 32 },
-        ...tps.map(() => ({ wch: 16 })),
-        ...lms.map(() => ({ wch: 16 })),
+        { wch: 30 },
+        ...orderedTps.map(() => ({ wch: 12 })),
+        { wch: 12 },
         { wch: 12 }
       ];
       XLSX.utils.book_append_sheet(wb, wsInput, 'INPUT_NILAI');
@@ -2517,22 +2700,21 @@
         ['PANDUAN PENGISIAN TEMPLATE NILAI RAPOR IKM'],
         ['Mata Pelajaran', mapelNama],
         ['Kode Mapel Sistem', mapelKode],
-        ['Jumlah TP Aktif', tps.length],
-        ['Jumlah LM Aktif', lms.length],
-        ['Petunjuk', 'Isi nilai angka 0 - 100 pada sheet INPUT_NILAI. Jangan mengubah kolom NIS dan judul header kolom.'],
+        ['Jumlah TP Aktif', orderedTps.length],
+        ['Petunjuk', 'Isi nilai angka 0 - 100 pada sheet INPUT_NILAI mulai baris ke-3 (angka koma otomatis dibulatkan). Jangan mengubah kolom NIS dan susunan header kolom.'],
         [],
-        ['KODE KOLOM', 'JENIS ASESMEN', 'DESKRIPSI TUJUAN PEMBELAJARAN / LINGKUP MATERI'],
-        ...tps.map(tp => [`${tp.kode_tp} (Formatif)`, 'Asesmen Formatif', tp.deskripsi]),
-        ...lms.map(lm => [`${lm.kode_lm} (ASLM)`, 'Sumatif Lingkup Materi', lm.nama]),
-        ['ASAS', 'Sumatif Akhir Semester', 'Nilai Sumatif Akhir Semester (SAS/ASAS)']
+        ['KELOMPOK LM', 'KODE KOLOM', 'JENIS ASESMEN', 'DESKRIPSI TUJUAN PEMBELAJARAN / LINGKUP MATERI'],
+        ...formatifGroups.flatMap(grp => grp.tps.map((tp, tIdx) => [grp.kode, `TP.${tIdx + 1}`, 'Asesmen Formatif', tp.deskripsi])),
+        ['-', 'ASLM', 'Sumatif Lingkup Materi', 'Nilai Asesmen Sumatif Lingkup Materi (ASLM)'],
+        ['-', 'ASAS', 'Sumatif Akhir Semester', 'Nilai Sumatif Akhir Semester (SAS/ASAS)']
       ];
       const wsInfo = XLSX.utils.aoa_to_sheet(infoRows);
-      wsInfo['!cols'] = [{ wch: 22 }, { wch: 26 }, { wch: 70 }];
+      wsInfo['!cols'] = [{ wch: 16 }, { wch: 16 }, { wch: 24 }, { wch: 70 }];
       XLSX.utils.book_append_sheet(wb, wsInfo, 'KETERANGAN_TP');
 
       const safeFileName = mapelNama.replace(/[^a-zA-Z0-9]/g, '_');
-      XLSX.writeFile(wb, `Template_Nilai_${safeFileName}_${tps.length}TP.xlsx`);
-      showToast(`Template Excel (${tps.length} TP, ${lms.length} LM) berhasil diunduh!`);
+      XLSX.writeFile(wb, `Template_Nilai_${safeFileName}_${orderedTps.length}TP.xlsx`);
+      showToast(`Template Excel (${orderedTps.length} TP, ASLM & ASAS) berhasil diunduh!`);
     }
 
     async function importTemplateNilaiMapel(event, mapelKode, filterAgama) {
@@ -2545,15 +2727,24 @@
         return;
       }
 
+      const parseRoundedScore = (rawVal) => {
+        if (rawVal === undefined || rawVal === null) return { empty: true, val: null };
+        const str = String(rawVal).trim().replace(',', '.');
+        if (str === '') return { empty: true, val: null };
+        const num = Number(str);
+        if (isNaN(num)) return { empty: false, val: null };
+        return { empty: false, val: Math.max(0, Math.min(100, Math.round(num))) };
+      };
+
       try {
         const pid = ACTIVE_PERIOD_ID;
         const arrayBuffer = await file.arrayBuffer();
         const wb = XLSX.read(arrayBuffer, { type: 'array' });
         const sheetName = wb.SheetNames.includes('INPUT_NILAI') ? 'INPUT_NILAI' : wb.SheetNames[0];
         const ws = wb.Sheets[sheetName];
-        const jsonRows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+        const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
 
-        if (!jsonRows || jsonRows.length === 0) {
+        if (!aoa || aoa.length < 2) {
           throw new Error('File Excel kosong atau tidak memiliki baris data.');
         }
 
@@ -2563,74 +2754,108 @@
         }
 
         const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === mapelKode);
-        const tps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
+        const rawTps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
+
+        // Susun urutan TP persis sama dengan urutan saat ekspor template
+        const formatifGroups = [];
+        const assignedTpIds = new Set();
+        lms.forEach(lm => {
+          const groupTps = rawTps.filter(tp => tp.lm_id === lm.id);
+          groupTps.forEach(tp => assignedTpIds.add(tp.id));
+          if (groupTps.length > 0) formatifGroups.push({ kode: lm.kode_lm, tps: groupTps });
+        });
+        const ungroupedTps = rawTps.filter(tp => !assignedTpIds.has(tp.id));
+        if (ungroupedTps.length > 0) formatifGroups.push({ kode: 'Formatif', tps: ungroupedTps });
+        const orderedTps = formatifGroups.flatMap(g => g.tps);
+
+        // Deteksi format 2 baris header (template baru) vs 1 baris header (template lama)
+        const r0 = aoa[0] || [];
+        const r1 = aoa[1] || [];
+        const isTwoRowHeader = String(r1[0] || '').trim() === '' && String(r1[1] || '').trim() === '' && String(r1[2] || '').trim() === '';
+        const dataStartRow = isTwoRowHeader ? 2 : 1;
 
         let updatedCount = 0;
 
-        for (const row of jsonRows) {
-          // Cari siswa berdasarkan NIS (utama) atau Nama Lengkap (cadangan)
-          const rawNis = String(row['NIS'] ?? row['nis'] ?? '').trim();
-          const rawNama = String(row['Nama Peserta Didik'] ?? row['Nama'] ?? '').trim().toUpperCase();
+        for (let rIdx = dataStartRow; rIdx < aoa.length; rIdx++) {
+          const row = aoa[rIdx] || [];
+          const rawNis = String(row[1] ?? '').trim();
+          const rawNama = String(row[2] ?? '').trim().toUpperCase();
 
           const siswa = siswaList.find(s => (rawNis && String(s.nis).trim() === rawNis) || (rawNama && s.nama.toUpperCase() === rawNama));
           if (!siswa) continue;
 
-          // 1. Proses Nilai Formatif TP sesuai jumlah TP
-          if (tps.length > 0) {
-            const formId = `FORM_${pid}_${mapelKode}_${siswa.id}`;
-            const existingForm = await DB.get('penilaian_formatif', formId) || { id: formId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
+          if (isTwoRowHeader) {
+            let colIdx = 3;
 
-            tps.forEach(tp => {
-              const colKey1 = `${tp.kode_tp} (Formatif)`;
-              const colKey2 = tp.kode_tp;
-              const rawVal = row[colKey1] !== undefined ? row[colKey1] : row[colKey2];
-              if (rawVal !== undefined && rawVal !== '') {
-                const num = Number(rawVal);
-                if (!isNaN(num)) {
-                  existingForm.nilai[tp.id] = Math.max(0, Math.min(100, num));
-                }
-              } else if (rawVal === '') {
-                existingForm.nilai[tp.id] = null;
-              }
-            });
-            await DB.put('penilaian_formatif', existingForm);
+            // 1. Baca kolom Formatif sesuai urutan LM & TP (otomatis bulatkan jika desimal/koma)
+            if (orderedTps.length > 0) {
+              const formId = `FORM_${pid}_${mapelKode}_${siswa.id}`;
+              const existingForm = await DB.get('penilaian_formatif', formId) || { id: formId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
+              orderedTps.forEach(tp => {
+                const parsed = parseRoundedScore(row[colIdx++]);
+                if (parsed.empty) existingForm.nilai[tp.id] = null;
+                else if (parsed.val !== null) existingForm.nilai[tp.id] = parsed.val;
+              });
+              await DB.put('penilaian_formatif', existingForm);
+            }
+
+            // 2. Baca 1 kolom ASLM tunggal (otomatis bulatkan jika desimal/koma)
+            if (colIdx < row.length) {
+              const parsedAslm = parseRoundedScore(row[colIdx++]);
+              const aslmId = `ASLM_${pid}_${mapelKode}_${siswa.id}`;
+              const existingAslm = await DB.get('penilaian_aslm', aslmId) || { id: aslmId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
+              existingAslm.nilai['SINGLE_ASLM'] = parsedAslm.empty ? null : parsedAslm.val;
+              await DB.put('penilaian_aslm', existingAslm);
+            }
+
+            // 3. Baca kolom ASAS (otomatis bulatkan jika desimal/koma)
+            if (colIdx < row.length) {
+              const parsedAsas = parseRoundedScore(row[colIdx]);
+              await DB.put('penilaian_asas', {
+                id: `ASAS_${pid}_${mapelKode}_${siswa.id}`,
+                tahun_id: pid,
+                siswa_id: siswa.id,
+                mapel_kode: mapelKode,
+                nilai: parsedAsas.empty ? null : parsedAsas.val
+              });
+            }
+          } else {
+            // Fallback kompatibilitas file template 1 baris header lama
+            const headerMap = {};
+            r0.forEach((h, i) => { headerMap[String(h).trim()] = row[i]; });
+
+            if (orderedTps.length > 0) {
+              const formId = `FORM_${pid}_${mapelKode}_${siswa.id}`;
+              const existingForm = await DB.get('penilaian_formatif', formId) || { id: formId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
+              orderedTps.forEach(tp => {
+                const rawVal = headerMap[`${tp.kode_tp} (Formatif)`] !== undefined ? headerMap[`${tp.kode_tp} (Formatif)`] : headerMap[tp.kode_tp];
+                const parsed = parseRoundedScore(rawVal);
+                if (parsed.empty) existingForm.nilai[tp.id] = null;
+                else if (parsed.val !== null) existingForm.nilai[tp.id] = parsed.val;
+              });
+              await DB.put('penilaian_formatif', existingForm);
+            }
+
+            if (headerMap['ASLM'] !== undefined) {
+              const parsedAslm = parseRoundedScore(headerMap['ASLM']);
+              const aslmId = `ASLM_${pid}_${mapelKode}_${siswa.id}`;
+              const existingAslm = await DB.get('penilaian_aslm', aslmId) || { id: aslmId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
+              existingAslm.nilai['SINGLE_ASLM'] = parsedAslm.empty ? null : parsedAslm.val;
+              await DB.put('penilaian_aslm', existingAslm);
+            }
+
+            if (headerMap['ASAS'] !== undefined) {
+              const parsedAsas = parseRoundedScore(headerMap['ASAS']);
+              await DB.put('penilaian_asas', {
+                id: `ASAS_${pid}_${mapelKode}_${siswa.id}`,
+                tahun_id: pid,
+                siswa_id: siswa.id,
+                mapel_kode: mapelKode,
+                nilai: parsedAsas.empty ? null : parsedAsas.val
+              });
+            }
           }
 
-          // 2. Proses Nilai ASLM sesuai jumlah LM
-          if (lms.length > 0) {
-            const aslmId = `ASLM_${pid}_${mapelKode}_${siswa.id}`;
-            const existingAslm = await DB.get('penilaian_aslm', aslmId) || { id: aslmId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
-
-            lms.forEach(lm => {
-              const colKey1 = `${lm.kode_lm} (ASLM)`;
-              const colKey2 = lm.kode_lm;
-              const rawVal = row[colKey1] !== undefined ? row[colKey1] : row[colKey2];
-              if (rawVal !== undefined && rawVal !== '') {
-                const num = Number(rawVal);
-                if (!isNaN(num)) {
-                  existingAslm.nilai[lm.id] = Math.max(0, Math.min(100, num));
-                }
-              } else if (rawVal === '') {
-                existingAslm.nilai[lm.id] = null;
-              }
-            });
-            await DB.put('penilaian_aslm', existingAslm);
-          }
-
-          // 3. Proses Nilai ASAS
-          if (row['ASAS'] !== undefined) {
-            const rawAsas = row['ASAS'];
-            const asasVal = (rawAsas !== '' && !isNaN(Number(rawAsas))) ? Math.max(0, Math.min(100, Number(rawAsas))) : null;
-            await DB.put('penilaian_asas', {
-              id: `ASAS_${pid}_${mapelKode}_${siswa.id}`,
-              tahun_id: pid,
-              siswa_id: siswa.id,
-              mapel_kode: mapelKode,
-              nilai: asasVal
-            });
-          }
-
-          // Hitung ulang nilai akhir rapor & deskripsi capaian otomatis
           await recalculateStudentMapel(mapelKode, siswa.id);
           updatedCount++;
         }
@@ -2638,7 +2863,7 @@
         if (updatedCount === 0) {
           showToast('Tidak ada data siswa yang cocok (pastikan NIS sesuai dengan data kelas).', 'error');
         } else {
-          showToast(`Berhasil mengimpor nilai untuk ${updatedCount} peserta didik!`);
+          showToast(`Berhasil mengimpor nilai untuk ${updatedCount} peserta didik (angka koma otomatis dibulatkan)!`);
           navigate(CURRENT_ROUTE);
         }
       } catch (err) {
@@ -2668,7 +2893,9 @@
       const rRec = allDataCache.rapors.find(x => x.siswa_id === siswa.id && x.mapel_kode === targetKode) || {};
 
       const avgForm = CalcEngine.avg(tps.map(tp => fRec[tp.id]));
-      const avgAslm = CalcEngine.avg(lms.map(lm => lRec[lm.id]));
+      const avgAslm = lRec['SINGLE_ASLM'] !== undefined
+        ? (lRec['SINGLE_ASLM'] !== null && lRec['SINGLE_ASLM'] !== '' && !isNaN(Number(lRec['SINGLE_ASLM'])) ? Number(lRec['SINGLE_ASLM']) : null)
+        : CalcEngine.avg(lms.map(lm => lRec[lm.id]));
       const finalScore = CalcEngine.computeFinalScore(avgForm, avgAslm, aRec, datum);
       const kktp = datum?.kktp?.[mapelKode] ?? 70;
       const desc = rRec.deskripsi !== undefined ? rRec.deskripsi : CalcEngine.generateAutoDescription(siswa.nama, tps, fRec, kktp);
@@ -3808,28 +4035,28 @@
         .map(r => ({ ...r, rank: rankMap[r.id] }))
         .sort((a, b) => a.rank - b.rank || (a.nis || '').localeCompare(b.nis || ''));
 
-      const defaultSchoolLogo = getDefaultLogoSekolahSVG(sekolah.nama_sekolah || 'SD NEGERI');
-      const currentSchoolLogo = sekolah.logo_sekolah || defaultSchoolLogo;
-
       container.innerHTML = `
         <div class="space-y-5">
-          <!-- BAGIAN 0: PENGATURAN LOGO SEKOLAH UNTUK PIAGAM -->
+          <!-- BAGIAN 0: PENGATURAN GAMBAR TEMPLATE PIAGAM -->
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
-              <img id="preview-logo-sekolah-piagam" src="${currentSchoolLogo}" alt="Logo Sekolah" class="w-16 h-16 object-contain rounded-xl border border-slate-200 p-1.5 bg-slate-50 shrink-0" />
+              ${sekolah.piagam_bg
+                ? `<img src="${sekolah.piagam_bg}" alt="Template Piagam" class="w-28 h-20 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shrink-0" />`
+                : `<div class="w-28 h-20 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 text-center px-2 shrink-0">Desain Bawaan</div>`
+              }
               <div>
-                <h3 class="text-sm font-bold text-slate-800">Logo Piagam Penghargaan</h3>
-                <p class="text-xs text-slate-500 mt-0.5">Logo <b>Tut Wuri Handayani</b> (kiri) & <b>Kabupaten Cilacap</b> (tengah) terpasang permanen. Anda dapat mengganti <b>Logo Sekolah</b> (kanan) di sini.</p>
+                <h3 class="text-sm font-bold text-slate-800">Gambar Template Piagam Penghargaan (A4 Landscape)</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Unggah gambar template piagam Anda (yang sudah memuat logo, judul, & bingkai). Sistem otomatis menyisipkan nama siswa, peringkat, nilai rata-rata, dan tanda tangan di area tengah.</p>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <label class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer inline-flex items-center shadow-xs">
-                <i class="fa-solid fa-image mr-1.5"></i> Ganti Logo Sekolah
-                <input type="file" accept="image/*" onchange="uploadLogoSekolahPiagam(event)" class="hidden" />
+              <label class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition cursor-pointer inline-flex items-center shadow-xs">
+                <i class="fa-solid fa-file-image mr-1.5"></i> Impor Gambar Piagam
+                <input type="file" accept="image/*" onchange="uploadBackgroundPiagam(event)" class="hidden" />
               </label>
-              ${sekolah.logo_sekolah ? `
-                <button onclick="resetLogoSekolahPiagam()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
-                  Reset Default
+              ${sekolah.piagam_bg ? `
+                <button onclick="resetBackgroundPiagam()" class="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition">
+                  Hapus Gambar
                 </button>
               ` : ''}
             </div>
@@ -4024,7 +4251,31 @@
       navigate('prestasi_piagam');
     }
 
-    // 4B. Cetak Piagam Penghargaan Khusus Peringkat Kelas 1 - 5 (Format Gelombang Merah-Emas-Abu)
+    async function uploadBackgroundPiagam(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        const pid = ACTIVE_PERIOD_ID;
+        const sek = await DB.get('sekolah', `SEK_${pid}`) || { id: `SEK_${pid}`, tahun_id: pid };
+        sek.piagam_bg = e.target.result;
+        await DB.put('sekolah', sek);
+        showToast('Gambar background piagam berhasil diimpor!');
+        navigate('prestasi_piagam');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function resetBackgroundPiagam() {
+      const pid = ACTIVE_PERIOD_ID;
+      const sek = await DB.get('sekolah', `SEK_${pid}`) || { id: `SEK_${pid}`, tahun_id: pid };
+      delete sek.piagam_bg;
+      await DB.put('sekolah', sek);
+      showToast('Desain piagam dikembalikan ke bawaan.');
+      navigate('prestasi_piagam');
+    }
+
+    // 4B. Cetak Piagam Penghargaan Khusus Peringkat Kelas 1 - 5 (Format Gelombang Merah-Emas-Abu atau Gambar Impor Sendiri)
     async function printPiagamRanking(siswaId, peringkatKe, avgOverride = null) {
       const rankNum = Number(peringkatKe);
       if (isNaN(rankNum) || rankNum < 1 || rankNum > 5) {
@@ -4070,8 +4321,60 @@
       const logoTutWuri = getLogoTutWuriSVG();
       const logoCilacap = getLogoCilacapSVG();
       const logoSekolah = sekolah?.logo_sekolah || getDefaultLogoSekolahSVG(sekolah?.nama_sekolah || 'SD NEGERI');
+      const customBg = sekolah?.piagam_bg || '';
 
-      const html = `
+      const html = customBg ? `
+        <div class="print-page" style="padding:0; margin:0; box-sizing:border-box; width:297mm; height:210mm; position:relative; overflow:hidden; background:#ffffff;">
+          <!-- Gambar Template Piagam Utuh Tanpa Diciutkan -->
+          <img src="${customBg}" alt="Template Piagam" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain; z-index:1; pointer-events:none;" />
+
+          <!-- Teks Data Siswa, Peringkat, & Tanda Tangan (Proporsional dengan Gambar Template) -->
+          <div style="position:relative; z-index:2; width:100%; height:100%; box-sizing:border-box; padding:71mm 22mm 18mm 22mm; text-align:center; font-family:'Times New Roman', Georgia, serif; color:#0f172a; display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+              <div style="font-family:Arial, Helvetica, sans-serif; font-size:28pt; font-weight:900; color:#d97706; letter-spacing:0.8px; line-height:1.15; margin-bottom:5px;">
+                ${escapeHtml((s.nama || '').toUpperCase())}
+              </div>
+
+              <div style="font-size:15pt; font-weight:700; color:#1e293b; margin-bottom:3px;">
+                Sebagai
+              </div>
+
+              <div style="font-size:23pt; font-weight:800; color:#eab308; -webkit-text-stroke:0.7px #92400e; line-height:1.15; margin-bottom:8px;">
+                ${escapeHtml(labelRankTeks)}
+              </div>
+
+              <div style="font-size:13.5pt; line-height:1.45; color:#0f172a; max-width:830px; margin:0 auto;">
+                Pada Kelas ${escapeHtml(sekolah?.kelas || 'IV (Empat)')} Semester ${period?.semester === '2' ? 'Genap' : 'Ganjil'} Tahun Pelajaran ${escapeHtml(period?.tahun || '2025/2026')} Dengan Rata-rata Nilai <b>${escapeHtml(rataFormatted)}</b><br>
+                Semoga Prestasi Yang Diraih Menjadi Motivasi Untuk Meraih Kesuksesan<br>
+                Di Masa Yang Akan Datang
+              </div>
+
+              <div style="font-size:13.5pt; color:#0f172a; margin-top:6px;">
+                ${escapeHtml(datum?.tempat_rapor || sekolah?.kelurahan || 'Kampung Laut')}, ${escapeHtml(datum?.tanggal_rapor || '')}
+              </div>
+            </div>
+
+            <!-- Tanda Tangan Kepala Sekolah & Wali Kelas -->
+            <table style="width:84%; margin:0 auto; font-family:Arial, Helvetica, sans-serif; font-size:12.5pt; line-height:1.35; color:#0f172a;">
+              <tr>
+                <td style="width:45%; text-align:center; vertical-align:top;">
+                  Mengetahui<br>
+                  Kepala Sekolah<br><br><br>
+                  <b>${escapeHtml(sekolah?.kepsek_nama || '')}</b><br>
+                  NIP. ${escapeHtml(sekolah?.kepsek_nip || '-')}
+                </td>
+                <td style="width:10%;"></td>
+                <td style="width:45%; text-align:center; vertical-align:top;">
+                  <br>
+                  Wali Kelas<br><br><br>
+                  <b>${escapeHtml(sekolah?.guru_nama || '')}</b><br>
+                  NIP. ${escapeHtml(sekolah?.guru_nip || '-')}
+                </td>
+              </tr>
+            </table>
+          </div>
+        </div>
+      ` : `
         <div class="print-page" style="padding:8mm; box-sizing:border-box;">
           <div style="position:relative; width:100%; min-height:178mm; border:2px solid #cbd5e1; overflow:hidden; background:#f8fafc; font-family:'Times New Roman', Georgia, serif; color:#1e293b; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between;">
             
@@ -4785,9 +5088,9 @@
             if (isPiagam) {
               clone.style.width = '297mm';
               clone.style.maxWidth = '297mm';
-              clone.style.height = '209mm';
-              clone.style.minHeight = '209mm';
-              clone.style.padding = '6mm';
+              clone.style.height = '210mm';
+              clone.style.minHeight = '210mm';
+              clone.style.padding = '0';
             } else {
               clone.style.width = '210mm';
               clone.style.maxWidth = '210mm';
@@ -4872,8 +5175,12 @@
           document.body.appendChild(modal);
         }
         document.getElementById('global-preview-title').textContent = docTitle;
+        const isPiagamDoc = /piagam/i.test(docTitle || '');
+        const pageClasses = isPiagamDoc
+          ? 'class="print-page bg-white shadow-xl border border-slate-300 w-[297mm] min-w-[297mm] h-[210mm] min-h-[210mm] flex flex-col justify-between text-black"'
+          : 'class="print-page bg-white shadow-xl border border-slate-300 w-full max-w-[210mm] min-h-[296mm] flex flex-col justify-start p-7 sm:p-10 text-black"';
         document.getElementById('global-preview-body').innerHTML = htmlContent
-          .replace(/class="print-page"/g, 'class="print-page bg-white shadow-xl border border-slate-300 w-full max-w-[210mm] min-h-[296mm] flex flex-col justify-start p-7 sm:p-10 text-black"');
+          .replace(/class="print-page"/g, pageClasses);
         modal.classList.remove('hidden');
       }
     }
