@@ -498,7 +498,7 @@
         nama: 'Beriman, Bertakwa Kepada Tuhan Yang Maha Esa, dan Berakhlak Mulia',
         elemen: [
           { kode: 'D1E1', nama: 'Akhlak beragama', sub: 'Mengenal dan mencintai Tuhan Yang Maha Esa; melaksanakan ibadah secara rutin.' },
-          { kode: 'D1E2', nama: 'Akhlak pribadi', sub: 'Membiasakan bersikap jujur dan berani menyampaikan kebenaran.' },
+          { kode: 'D1E2', nama: 'Akhlak pribadi', sub: 'Membiasakan bersikap jujur dan berani menyampaikan kebaran.' },
           { kode: 'D1E3', nama: 'Akhlak kepada manusia', sub: 'Mengutamakan persamaan dengan orang lain dan menghargai perbedaan.' },
           { kode: 'D1E4', nama: 'Akhlak kepada alam', sub: 'Memahami keterhubungan ekosistem bumi dan menjaga kebersihan lingkungan sekitar.' }
         ]
@@ -1602,7 +1602,7 @@
                           ${escapeHtml(s.agama)}
                         </span>
                       </td>
-                      <td class="px-4 py-3 text-slate-600">${escapeHtml(s.tempat_lahir || '-')}, ${escapeHtml(s.tgl_lahir || '-')}</td>
+                      <td class="px-4 py-3 text-slate-600">${escapeHtml(s.tempat_lahir || '-')}, ${escapeHtml(formatTanggalIndo(normalizeExcelDate(s.tgl_lahir)) || '-')}</td>
                       <td class="px-4 py-3 text-slate-600">${escapeHtml(s.ayah || '-')} / ${escapeHtml(s.ibu || '-')}</td>
                       <td class="px-4 py-3 text-center">
                         <div class="inline-flex gap-1">
@@ -1672,7 +1672,9 @@
       document.getElementById('siswa-form-title').textContent = `Edit Data: ${s.nama}`;
       const form = document.getElementById('form-siswa');
       Object.keys(s).forEach(k => {
-        if (form.elements[k]) form.elements[k].value = s[k];
+        if (form.elements[k]) {
+          form.elements[k].value = k === 'tgl_lahir' ? normalizeExcelDate(s[k]) : s[k];
+        }
       });
     }
     async function deleteSiswa(id, nama) {
@@ -1785,6 +1787,9 @@
           const existingSiswa = existingList.find(s => String(s.nis).trim() === nis);
           const id = existingSiswa ? existingSiswa.id : `SIS_${pid}_${Date.now()}_${i}`;
 
+          const rawTglLahir = r['Tanggal Lahir (YYYY-MM-DD)'] ?? r['Tanggal Lahir'] ?? '';
+          const parsedTglLahir = normalizeExcelDate(rawTglLahir);
+
           await DB.put('peserta_didik', {
             id,
             tahun_id: pid,
@@ -1795,7 +1800,7 @@
             jk,
             agama: agamaFormatted || 'Islam',
             tempat_lahir: String(r['Tempat Lahir'] ?? '').trim(),
-            tgl_lahir: String(r['Tanggal Lahir (YYYY-MM-DD)'] ?? r['Tanggal Lahir'] ?? '').trim(),
+            tgl_lahir: parsedTglLahir,
             pendidikan_sebelumnya: String(r['Pendidikan Sebelumnya'] ?? '').trim(),
             alamat: String(r['Alamat Peserta Didik'] ?? r['Alamat Lengkap'] ?? r['Alamat'] ?? '').trim(),
             ayah: String(r['Nama Ayah'] ?? r['Ayah'] ?? '').trim(),
@@ -5064,17 +5069,50 @@
     }
 
     // 1. Cetak Halaman Identitas (DES RAPORT)
+    function normalizeExcelDate(rawVal) {
+      if (rawVal === null || rawVal === undefined || rawVal === '') return '';
+      if (rawVal instanceof Date && !isNaN(rawVal)) {
+        const y = rawVal.getFullYear();
+        const m = String(rawVal.getMonth() + 1).padStart(2, '0');
+        const d = String(rawVal.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+      const str = String(rawVal).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+      // Konversi angka serial tanggal Excel (misal: 42134 -> 2015-05-10)
+      if (/^\d{4,6}(\.\d+)?$/.test(str)) {
+        const serial = Math.floor(Number(str));
+        if (serial > 1000 && serial < 100000) {
+          const utcDays = serial - 25569;
+          const dt = new Date(utcDays * 86400 * 1000);
+          if (!isNaN(dt)) {
+            const y = dt.getUTCFullYear();
+            const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+            const d = String(dt.getUTCDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+          }
+        }
+      }
+      // Tangani format DD/MM/YYYY atau DD-MM-YYYY
+      const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (dmy) {
+        return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+      }
+      return str;
+    }
+
     function formatTanggalIndo(tglStr) {
-      if (!tglStr) return '';
+      const normalized = normalizeExcelDate(tglStr);
+      if (!normalized) return '';
       const bulanIndo = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-      const match = String(tglStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const match = String(normalized).match(/^(\d{4})-(\d{2})-(\d{2})$/);
       if (match) {
         const tahun = match[1];
         const blnIdx = parseInt(match[2], 10) - 1;
         const hari = parseInt(match[3], 10);
         if (bulanIndo[blnIdx]) return `${hari} ${bulanIndo[blnIdx]} ${tahun}`;
       }
-      return tglStr;
+      return normalized;
     }
 
     async function printIdentitasSingle(siswaId) {
