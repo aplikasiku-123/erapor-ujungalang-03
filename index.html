@@ -368,7 +368,76 @@
   <!-- PRINT ENGINE CONTAINER (Hanya tampil saat mencetak PDF/Printer) -->
   <div id="print-area" class="hidden"></div>
 
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getFirestore, doc, setDoc, deleteDoc, collection, getDocs, getDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyA5ocRdpLJMp2bZNRVzDEhr72rY5R9H7Vc",
+      authDomain: "sdn-ujungalang.firebaseapp.com",
+      projectId: "sdn-ujungalang",
+      storageBucket: "sdn-ujungalang.firebasestorage.app",
+      messagingSenderId: "895888426191",
+      appId: "1:895888426191:web:55038a8f78c8cefaac63ba"
+    };
+
+    try {
+      const fbApp = initializeApp(firebaseConfig);
+      const fbDb = getFirestore(fbApp);
+      window.CloudSync = {
+        enabled: true,
+        async pullAll(tenantId, stores, dbObj) {
+          for (const st of stores) {
+            const snap = await getDocs(collection(fbDb, 'schools', tenantId, st));
+            if (!snap.empty) {
+              for (const d of snap.docs) {
+                await dbObj.localPut(st, d.data());
+              }
+            }
+          }
+          const metaSnap = await getDoc(doc(fbDb, 'schools', tenantId, 'meta', 'config'));
+          if (metaSnap.exists()) {
+            const m = metaSnap.data();
+            if (Array.isArray(m.guru_list) && m.guru_list.length > 0) {
+              localStorage.setItem(`ERAPOR_GURU_PENGAMPU_LIST_${tenantId}`, JSON.stringify(m.guru_list));
+            }
+            if (m.admin_pass) {
+              localStorage.setItem(`ERAPOR_ADMIN_PASSWORD_${tenantId}`, m.admin_pass);
+            }
+          }
+        },
+        async pushDoc(tenantId, storeName, data) {
+          if (!data || !data.id) return;
+          await setDoc(doc(fbDb, 'schools', tenantId, storeName, String(data.id)), JSON.parse(JSON.stringify(data)));
+        },
+        async removeDoc(tenantId, storeName, id) {
+          if (!id) return;
+          await deleteDoc(doc(fbDb, 'schools', tenantId, storeName, String(id)));
+        },
+        async pushMeta(tenantId, payload) {
+          await setDoc(doc(fbDb, 'schools', tenantId, 'meta', 'config'), payload, { merge: true });
+        }
+      };
+    } catch (err) {
+      console.warn('CloudSync offline fallback:', err);
+    }
+  </script>
+
   <script>
+    /**
+     * ============================================================================
+     * 0. KONFIGURASI IDENTITAS SEKOLAH (OTOMATIS DETEKSI UJUNGALANG 02 / 03)
+     * ============================================================================
+     * Jika nama repository GitHub mengandung "02" (misal: erapor-ujungalang-02),
+     * otomatis memakai database SD NEGERI UJUNGALANG 02. Jika "03", memakai 03.
+     * Atau ubah manual baris di bawah menjadi 'SDN_UJUNGALANG_02' / 'SDN_UJUNGALANG_03'.
+     */
+    const AUTO_DETECT_02 = /ujungalang[-_]?0?2/i.test(window.location.href);
+    const SCHOOL_TENANT_ID = AUTO_DETECT_02 ? 'SDN_UJUNGALANG_02' : 'SDN_UJUNGALANG_03';
+    const DEFAULT_SCHOOL_NAME = SCHOOL_TENANT_ID === 'SDN_UJUNGALANG_02' ? 'SD NEGERI UJUNGALANG 02' : 'SD NEGERI UJUNGALANG 03';
+    const DEFAULT_SCHOOL_NPSN = SCHOOL_TENANT_ID === 'SDN_UJUNGALANG_02' ? '20300511' : '20300512';
+    const DEFAULT_SCHOOL_EMAIL = SCHOOL_TENANT_ID === 'SDN_UJUNGALANG_02' ? 'sdnujungalang02@gmail.com' : 'sdnujungalang03@gmail.com';
+
     /**
      * ============================================================================
      * 1. MASTER REFERENSI & KONSTANTA KURIKULUM MERDEKA SD (49 SHEET MAPPING)
@@ -535,10 +604,10 @@
 
     /**
      * ============================================================================
-     * 2. INDEXEDDB ENGINE (DB_RAPOR_IKM_SD)
+     * 2. INDEXEDDB ENGINE + FIREBASE CLOUD SYNC
      * ============================================================================
      */
-    const DB_NAME = 'DB_RAPOR_IKM_SD_V1';
+    const DB_NAME = `DB_RAPOR_IKM_SD_${SCHOOL_TENANT_ID}_V1`;
     const DB_VERSION = 1;
     let db = null;
     let ACTIVE_PERIOD_ID = '2025_2026_2';
@@ -599,7 +668,7 @@
           req.onerror = () => reject(req.error);
         });
       },
-      async put(storeName, data) {
+      localPut(storeName, data) {
         return new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readwrite');
           const req = tx.objectStore(storeName).put(data);
@@ -607,11 +676,23 @@
           req.onerror = () => reject(req.error);
         });
       },
+      async put(storeName, data) {
+        const res = await this.localPut(storeName, data);
+        if (window.CloudSync?.enabled) {
+          window.CloudSync.pushDoc(SCHOOL_TENANT_ID, storeName, data).catch(() => {});
+        }
+        return res;
+      },
       async delete(storeName, id) {
         return new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readwrite');
           const req = tx.objectStore(storeName).delete(id);
-          req.onsuccess = () => resolve();
+          req.onsuccess = () => {
+            if (window.CloudSync?.enabled) {
+              window.CloudSync.removeDoc(SCHOOL_TENANT_ID, storeName, id).catch(() => {});
+            }
+            resolve();
+          };
           req.onerror = () => reject(req.error);
         });
       },
@@ -754,12 +835,12 @@
         await DB.put('tahun_pelajaran', defaultPeriod);
         ACTIVE_PERIOD_ID = defaultPeriod.id;
 
-        // Default Identitas Sekolah (Berdasarkan metadata SD Negeri Ujungalang 03)
+        // Default Identitas Sekolah (Terpisah otomatis 02 vs 03)
         await DB.put('sekolah', {
           id: `SEK_${ACTIVE_PERIOD_ID}`,
           tahun_id: ACTIVE_PERIOD_ID,
-          nama_sekolah: 'SD NEGERI UJUNGALANG 03',
-          npsn: '20300512',
+          nama_sekolah: DEFAULT_SCHOOL_NAME,
+          npsn: DEFAULT_SCHOOL_NPSN,
           nss: '101030102003',
           alamat: 'Dusun Bondan, Desa Ujungalang',
           kelurahan: 'Ujungalang',
@@ -767,7 +848,7 @@
           kabupaten: 'Kabupaten Cilacap',
           provinsi: 'Jawa Tengah',
           kode_pos: '53253',
-          email: 'sdnujungalang03@gmail.com',
+          email: DEFAULT_SCHOOL_EMAIL,
           website: '-',
           kepsek_nama: 'SUPRIYANTO, S.Pd.SD.',
           kepsek_nip: '19720514 199803 1 006',
@@ -5452,8 +5533,8 @@
      * 8. MANAJEMEN 2 SEMESTER LANGSUNG, LOGIN GURU/ADMIN & BACKUP JSON
      * ============================================================================
      */
-    const GURU_REGISTRY_KEY = 'ERAPOR_GURU_PENGAMPU_LIST';
-    const ADMIN_PASS_KEY = 'ERAPOR_ADMIN_PASSWORD';
+    const GURU_REGISTRY_KEY = `ERAPOR_GURU_PENGAMPU_LIST_${SCHOOL_TENANT_ID}`;
+    const ADMIN_PASS_KEY = `ERAPOR_ADMIN_PASSWORD_${SCHOOL_TENANT_ID}`;
     let IS_ADMIN_UNLOCKED = false;
 
     function getAdminPassword() {
@@ -5482,32 +5563,8 @@
 
     function saveGuruPengampuList(list) {
       localStorage.setItem(GURU_REGISTRY_KEY, JSON.stringify(list));
-    }
-
-    function switchLoginMode(mode) {
-      const formGuru = document.getElementById('form-login-guru');
-      const panelAdmin = document.getElementById('panel-login-admin');
-      const btnGuru = document.getElementById('tab-btn-guru');
-      const btnAdmin = document.getElementById('tab-btn-admin');
-      if (!formGuru || !panelAdmin) return;
-
-      if (mode === 'admin') {
-        if (IS_ADMIN_UNLOCKED) {
-          openAdminPage();
-          return;
-        }
-        formGuru.classList.add('hidden');
-        panelAdmin.classList.remove('hidden');
-        btnAdmin.className = 'py-2 rounded-lg bg-white text-indigo-700 shadow-xs transition';
-        btnGuru.className = 'py-2 rounded-lg text-slate-500 hover:text-slate-800 transition';
-        const passInput = document.getElementById('admin-login-password');
-        if (passInput) { passInput.value = ''; passInput.focus(); }
-      } else {
-        panelAdmin.classList.add('hidden');
-        formGuru.classList.remove('hidden');
-        btnGuru.className = 'py-2 rounded-lg bg-white text-blue-700 shadow-xs transition';
-        btnAdmin.className = 'py-2 rounded-lg text-slate-500 hover:text-slate-800 transition';
-        populateLoginGuruSelect();
+      if (window.CloudSync?.enabled) {
+        window.CloudSync.pushMeta(SCHOOL_TENANT_ID, { guru_list: list }).catch(() => {});
       }
     }
 
@@ -5654,6 +5711,29 @@
       switchLoginMode('guru');
     }
 
+    function switchLoginMode(mode) {
+      const formGuru = document.getElementById('form-login-guru');
+      const panelAdmin = document.getElementById('panel-login-admin');
+      const tabGuru = document.getElementById('tab-btn-guru');
+      const tabAdmin = document.getElementById('tab-btn-admin');
+      if (!formGuru || !panelAdmin) return;
+
+      if (mode === 'admin') {
+        formGuru.classList.add('hidden');
+        panelAdmin.classList.remove('hidden');
+        tabAdmin.className = 'py-2 rounded-lg bg-white text-indigo-700 shadow-xs transition';
+        tabGuru.className = 'py-2 rounded-lg text-slate-500 hover:text-slate-800 transition';
+        const passInput = document.getElementById('admin-login-password');
+        if (passInput) passInput.value = '';
+      } else {
+        panelAdmin.classList.add('hidden');
+        formGuru.classList.remove('hidden');
+        tabGuru.className = 'py-2 rounded-lg bg-white text-blue-700 shadow-xs transition';
+        tabAdmin.className = 'py-2 rounded-lg text-slate-500 hover:text-slate-800 transition';
+        populateLoginGuruSelect();
+      }
+    }
+
     async function exportBackupJSON() {
       const dump = { exported_at: new Date().toISOString(), app: 'E-Rapor IKM SD', stores: {} };
       for (const st of STORES) {
@@ -5714,9 +5794,12 @@
     window.addEventListener('DOMContentLoaded', async () => {
       try {
         await initDB();
+        if (window.CloudSync?.enabled) {
+          await window.CloudSync.pullAll(SCHOOL_TENANT_ID, STORES, DB).catch(() => {});
+        }
         await ensureDefaultPeriod();
         const sek = await DB.get('sekolah', `SEK_${ACTIVE_PERIOD_ID}`);
-        const schoolName = sek?.nama_sekolah || 'SD NEGERI UJUNGALANG 03';
+        const schoolName = sek?.nama_sekolah || DEFAULT_SCHOOL_NAME;
         const loginSchoolEl = document.getElementById('login-school-name');
         if (loginSchoolEl) loginSchoolEl.textContent = schoolName;
 
@@ -5801,6 +5884,9 @@
             return;
           }
           localStorage.setItem(ADMIN_PASS_KEY, newPass);
+          if (window.CloudSync?.enabled) {
+            window.CloudSync.pushMeta(SCHOOL_TENANT_ID, { admin_pass: newPass }).catch(() => {});
+          }
           document.getElementById('admin-new-password').value = '';
           showToast('Password Admin berhasil diperbarui!');
         };
