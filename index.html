@@ -1422,10 +1422,13 @@
     }
 
     // --- D. DATA PESERTA DIDIK (Sheet: SISWA & siswa1) ---
+    function sortSiswaByAbjad(list) {
+      return list.sort((a, b) => (a.nama || '').trim().localeCompare((b.nama || '').trim(), 'id', { sensitivity: 'base' }));
+    }
+
     async function renderSiswa(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const list = await DB.getAll('peserta_didik', pid);
-      list.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const list = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -1457,8 +1460,8 @@
             <form id="form-siswa" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <input type="hidden" name="id" />
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">NIS *</label>
-                <input name="nis" required class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+                <label class="block font-semibold text-slate-700 mb-1">NIS (Boleh dikosongkan)</label>
+                <input name="nis" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
               </div>
               <div>
                 <label class="block font-semibold text-slate-700 mb-1">NISN</label>
@@ -1594,7 +1597,7 @@
                   list.map((s, idx) => `
                     <tr class="hover:bg-slate-50/80">
                       <td class="px-4 py-3 text-center font-semibold text-slate-500">${idx + 1}</td>
-                      <td class="px-4 py-3 font-mono text-[11px]"><b>${escapeHtml(s.nis)}</b><br><span class="text-slate-400">${escapeHtml(s.nisn || '-')}</span></td>
+                      <td class="px-4 py-3 font-mono text-[11px]"><b>${escapeHtml(s.nis || '-')}</b><br><span class="text-slate-400">${escapeHtml(s.nisn || '-')}</span></td>
                       <td class="px-4 py-3 font-bold text-slate-800">${escapeHtml(toProperName(s.nama))}</td>
                       <td class="px-4 py-3 text-center">${escapeHtml(s.jk)}</td>
                       <td class="px-4 py-3">
@@ -1692,8 +1695,7 @@
         return;
       }
       const pid = ACTIVE_PERIOD_ID;
-      const list = await DB.getAll('peserta_didik', pid);
-      list.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const list = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
 
       const headers = [
         'No', 'NIS', 'NISN', 'Nama Lengkap', 'Nama Panggilan',
@@ -1736,7 +1738,7 @@
 
       const panduan = [
         ['PANDUAN PENGISIAN TEMPLATE DATA PESERTA DIDIK'],
-        ['Kolom Wajib', 'NIS dan Nama Lengkap wajib diisi.'],
+        ['Kolom Wajib', 'Nama Lengkap wajib diisi (NIS boleh dikosongkan jika belum ada).'],
         ['Jenis Kelamin', 'Isi huruf L (Laki-laki) atau P (Perempuan).'],
         ['Agama', 'Isi salah satu: Islam, Kristen, Katolik, Hindu, Buddha, Konghucu (berpengaruh otomatis pada filter mapel agama).'],
         ['Tanggal Lahir', 'Format disarankan YYYY-MM-DD (contoh: 2015-08-17).']
@@ -1776,7 +1778,7 @@
           const r = jsonRows[i];
           const nis = String(r['NIS'] ?? r['nis'] ?? '').trim();
           const nama = String(r['Nama Lengkap'] ?? r['Nama Peserta Didik'] ?? r['Nama'] ?? '').trim().toUpperCase();
-          if (!nis || !nama) continue;
+          if (!nama) continue;
 
           const rawJk = String(r['Jenis Kelamin (L/P)'] ?? r['JK'] ?? r['Jenis Kelamin'] ?? 'L').trim().toUpperCase();
           const jk = rawJk.startsWith('P') ? 'P' : 'L';
@@ -1784,7 +1786,7 @@
           const rawAgama = String(r['Agama'] ?? 'Islam').trim();
           const agamaFormatted = rawAgama.charAt(0).toUpperCase() + rawAgama.slice(1).toLowerCase();
 
-          const existingSiswa = existingList.find(s => String(s.nis).trim() === nis);
+          const existingSiswa = existingList.find(s => (nis && String(s.nis || '').trim() === nis) || (s.nama || '').trim().toUpperCase() === nama);
           const id = existingSiswa ? existingSiswa.id : `SIS_${pid}_${Date.now()}_${i}`;
 
           const rawTglLahir = r['Tanggal Lahir (YYYY-MM-DD)'] ?? r['Tanggal Lahir'] ?? '';
@@ -1820,7 +1822,7 @@
         }
 
         if (importedCount === 0) {
-          showToast('Tidak ada baris siswa valid yang ditemukan (pastikan kolom NIS & Nama Lengkap terisi).', 'error');
+          showToast('Tidak ada baris siswa valid yang ditemukan (pastikan kolom Nama Lengkap terisi).', 'error');
         } else {
           showToast(`Berhasil mengimpor ${importedCount} data peserta didik!`);
           navigate('siswa');
@@ -2205,7 +2207,7 @@
       if (filterAgama) {
         siswa = siswa.filter(s => (s.agama || '').toLowerCase() === filterAgama.toLowerCase());
       }
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      sortSiswaByAbjad(siswa);
 
       const datum = await DB.get('datum', `DAT_${pid}`) || {};
       const kktpKey = filterAgama ? 'PAI' : mapelKode;
@@ -2479,7 +2481,7 @@
       if (filterAgama) {
         siswa = siswa.filter(s => (s.agama || '').toLowerCase() === filterAgama.toLowerCase());
       }
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      sortSiswaByAbjad(siswa);
 
       if (siswa.length === 0) {
         showToast('Belum ada data peserta didik untuk dibuatkan template.', 'error');
@@ -2818,7 +2820,7 @@
         DB.getAll('penilaian_asas', pid),
         DB.getAll('nilai_rapor', pid)
       ]);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      sortSiswaByAbjad(siswa);
       return { siswa, datum: datum || {}, tps, lms, forms, aslms, asass, rapors };
     }
 
@@ -3251,8 +3253,7 @@
       const proyek = await DB.get('proyek_p5', proyekId) || {
         id: proyekId, tahun_id: pid, nomor, tema: TEMA_P5_LIST[0], judul: `Proyek ${nomor}`, deskripsi: '', subelemen: ['D1E4', 'D3E1']
       };
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const nilaiAll = await DB.getAll('penilaian_proyek', pid);
 
       const allSubOptions = [];
@@ -3382,8 +3383,7 @@
 
     async function renderP5CatatanRapor(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const catatanAll = await DB.getAll('catatan_proses', pid);
 
       container.innerHTML = `
@@ -3449,8 +3449,7 @@
     // --- K. ADMINISTRASI PENDUKUNG (ABSENSI, KESEHATAN, SARAN, PRAMUKA, PRESTASI/PIAGAM, KENAIKAN) ---
     async function renderAbsensi(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const absAll = await DB.getAll('absensi', pid);
 
       container.innerHTML = `
@@ -3506,8 +3505,7 @@
 
     async function renderKesehatan(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const sehatAll = await DB.getAll('kesehatan', pid);
 
       container.innerHTML = `
@@ -3561,8 +3559,7 @@
 
     async function renderSaran(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const saranAll = await DB.getAll('saran', pid);
 
       const OPT_HASIL = [
@@ -3840,8 +3837,7 @@
 
     async function renderPramuka(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const prmAll = await DB.getAll('pramuka', pid);
 
       container.innerHTML = `
@@ -3930,7 +3926,7 @@
       const top5List = rankCalcRows
         .filter(r => rankMap[r.id] && rankMap[r.id] <= 5)
         .map(r => ({ ...r, rank: rankMap[r.id] }))
-        .sort((a, b) => a.rank - b.rank || (a.nis || '').localeCompare(b.nis || ''));
+        .sort((a, b) => a.rank - b.rank || (a.nama || '').trim().localeCompare((b.nama || '').trim(), 'id', { sensitivity: 'base' }));
 
       const savedBg = sekolah.piagam_bg || localStorage.getItem(`ERAPOR_PIAGAM_BG_${SCHOOL_TENANT_ID}`);
 
@@ -4726,8 +4722,7 @@
     async function renderKenaikan(container) {
       const pid = ACTIVE_PERIOD_ID;
       const sekolah = await DB.get('sekolah', `SEK_${pid}`) || {};
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const kenAll = await DB.getAll('kenaikan_kelas', pid);
 
       const kelasInfo = resolveKenaikanInfo(sekolah.kelas || 'IV (Empat)');
@@ -4848,8 +4843,7 @@
      */
     async function renderRaporCetak(container) {
       const pid = ACTIVE_PERIOD_ID;
-      const siswa = await DB.getAll('peserta_didik', pid);
-      siswa.sort((a, b) => (a.nis || '').localeCompare(b.nis || ''));
+      const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
 
       container.innerHTML = `
         <div class="space-y-5">
