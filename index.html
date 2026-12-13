@@ -414,6 +414,10 @@
             if (m.admin_pass) {
               localStorage.setItem(`ERAPOR_ADMIN_PASSWORD_${tenantId}`, m.admin_pass);
             }
+            if (typeof m.piagam_bg === 'string') {
+              if (m.piagam_bg) localStorage.setItem(`ERAPOR_PIAGAM_BG_${tenantId}`, m.piagam_bg);
+              else localStorage.removeItem(`ERAPOR_PIAGAM_BG_${tenantId}`);
+            }
           }
         },
         async pushDoc(tenantId, storeName, data) {
@@ -438,9 +442,6 @@
      * ============================================================================
      * 0. KONFIGURASI IDENTITAS SEKOLAH (OTOMATIS DETEKSI UJUNGALANG 02 / 03)
      * ============================================================================
-     * Jika nama repository GitHub mengandung "02" (misal: erapor-ujungalang-02),
-     * otomatis memakai database SD NEGERI UJUNGALANG 02. Jika "03", memakai 03.
-     * Atau ubah manual baris di bawah menjadi 'SDN_UJUNGALANG_02' / 'SDN_UJUNGALANG_03'.
      */
     const AUTO_DETECT_02 = /ujungalang[-_]?0?2/i.test(window.location.href);
     const SCHOOL_TENANT_ID = AUTO_DETECT_02 ? 'SDN_UJUNGALANG_02' : 'SDN_UJUNGALANG_03';
@@ -540,7 +541,7 @@
         nama: 'Kreatif',
         elemen: [
           { kode: 'D6E1', nama: 'Menghasilkan gagasan yang orisinal', sub: 'Memunculkan gagasan imajinatif baru yang bermakna dari beberapa gagasan yang berbeda.' },
-          { kode: 'D6E2', nama: 'Menghasilkan karya dan tindakan yang orisinal', sub: 'Mengeksplorasi dan mengekspresikan pikiran dan/atau perasaannya sesuai dengan minat dan kesukaannya dalam bentuk karya.' }
+          { kode: 'D6E2', nama: 'Menghasilkan karya dan tindakan yang orisinal', sub: 'Mengeplorasi dan mengekspresikan pikiran dan/atau perasaannya sesuai dengan minat dan kesukaannya dalam bentuk karya.' }
         ]
       }
     ];
@@ -620,8 +621,30 @@
     const DB_NAME = `DB_RAPOR_IKM_SD_${SCHOOL_TENANT_ID}_V1`;
     const DB_VERSION = 1;
     let db = null;
+    let ACTIVE_CLASS_KEY = 'K1';
     let ACTIVE_PERIOD_ID = '2025_2026_2';
     let CURRENT_ROUTE = 'dashboard';
+
+    function getClassKeyFromLabel(kelasStr) {
+      const upper = String(kelasStr || '').toUpperCase();
+      if (/\bVI\b|\b6\b|ENAM/.test(upper)) return 'K6';
+      if (/\bV\b|\b5\b|LIMA/.test(upper)) return 'K5';
+      if (/\bIV\b|\b4\b|EMPAT/.test(upper)) return 'K4';
+      if (/\bIII\b|\b3\b|TIGA/.test(upper)) return 'K3';
+      if (/\bII\b|\b2\b|DUA/.test(upper)) return 'K2';
+      if (/\bI\b|\b1\b|SATU/.test(upper)) return 'K1';
+      return 'K1';
+    }
+
+    function getBasePeriodId(pid) {
+      return String(pid || '2025_2026_2').replace(/_K[1-6]$/, '');
+    }
+
+    function buildScopedPeriodId(basePid, classKey) {
+      const cleanBase = getBasePeriodId(basePid);
+      if (!classKey || classKey === 'K1') return cleanBase;
+      return `${cleanBase}_${classKey}`;
+    }
 
     const STORES = [
       'tahun_pelajaran', 'sekolah', 'datum', 'peserta_didik',
@@ -722,7 +745,6 @@
      * ============================================================================
      */
     const CalcEngine = {
-      // Rata-rata mengabaikan nilai kosong/null (seperti AVERAGE di Excel), tapi tetap menghitung angka 0
       avg(values) {
         const valid = values
           .filter(v => v !== null && v !== undefined && v !== '' && !isNaN(Number(v)))
@@ -737,9 +759,8 @@
         return Math.round(val);
       },
 
-      // Hitung Nilai Akhir Mapel berdasarkan pengaturan pembobotan di DATUM
       computeFinalScore(avgForm, avgAslm, asasVal, datum) {
-        const metode = datum?.metode_nilai || 'RATA3'; // RATA3 atau BOBOT
+        const metode = datum?.metode_nilai || 'RATA3';
         const validParts = [];
         if (avgForm !== null) validParts.push({ val: avgForm, w: Number(datum?.bobot_formatif ?? 40) });
         if (avgAslm !== null) validParts.push({ val: avgAslm, w: Number(datum?.bobot_aslm ?? 30) });
@@ -755,13 +776,11 @@
           const weightedSum = validParts.reduce((s, p) => s + (p.val * p.w), 0);
           return this.round(weightedSum / totalWeight);
         } else {
-          // Default Excel IKM: Rata-rata dari komponen yang terisi
           const sum = validParts.reduce((s, p) => s + p.val, 0);
           return this.round(sum / validParts.length);
         }
       },
 
-      // Generator Deskripsi Otomatis dari nilai TP tertinggi & terendah
       generateAutoDescription(siswaNama, tpList, nilaiTpObj, kktp = 70) {
         if (!tpList || tpList.length === 0) return '';
         const scored = [];
@@ -801,7 +820,6 @@
         return desc;
       },
 
-      // Ranking standar kompetisi Excel RANK.EQ
       computeRanks(items, valueKey) {
         const sorted = [...items]
           .filter(x => x[valueKey] !== null && x[valueKey] > 0)
@@ -817,7 +835,6 @@
         return rankMap;
       },
 
-      // Konversi Nilai Pramuka
       getPramukaPredikat(skorRata) {
         if (skorRata === null) return { predikat: '-', ket: '-' };
         if (skorRata >= 90) return { predikat: 'A (Sangat Baik)', ket: 'Sangat aktif, disiplin, dan menunjukkan jiwa kepemimpinan serta gotong royong yang sangat baik dalam kegiatan kepramukaan.' };
@@ -832,48 +849,74 @@
      * 4. INISIALISASI DATA DEFAULT & SIMULASI
      * ============================================================================
      */
-    async function ensureDefaultPeriod() {
+    async function ensureDefaultPeriod(targetClassKey = null, overrideGuruNama = null, overrideKelasLabel = null) {
+      if (targetClassKey) ACTIVE_CLASS_KEY = targetClassKey;
       const periods = await DB.getAll('tahun_pelajaran');
-      if (periods.length === 0) {
-        const defaultPeriod = {
-          id: '2025_2026_2',
-          tahun: '2025/2026',
-          semester: '2',
-          label: '2025/2026 - Semester 2 (Genap)',
+      const baseRef = periods.find(p => p.is_aktif) || periods[0] || {
+        id: '2025_2026_2',
+        tahun: '2026/2027',
+        semester: '2'
+      };
+      const baseId = getBasePeriodId(baseRef.id);
+      const scopedId = buildScopedPeriodId(baseId, ACTIVE_CLASS_KEY);
+      ACTIVE_PERIOD_ID = scopedId;
+
+      let activePeriod = periods.find(p => p.id === scopedId);
+      if (!activePeriod) {
+        activePeriod = {
+          id: scopedId,
+          tahun: '2026/2027',
+          semester: baseRef.semester || '2',
+          kelas_key: ACTIVE_CLASS_KEY,
+          label: `2026/2027 - Semester ${baseRef.semester || '2'} (${(baseRef.semester || '2') === '2' ? 'Genap' : 'Ganjil'})`,
           is_aktif: true
         };
-        await DB.put('tahun_pelajaran', defaultPeriod);
-        ACTIVE_PERIOD_ID = defaultPeriod.id;
+        await DB.put('tahun_pelajaran', activePeriod);
+      } else if (activePeriod.tahun !== '2026/2027') {
+        activePeriod.tahun = '2026/2027';
+        activePeriod.label = `2026/2027 - Semester ${activePeriod.semester || '2'} (${(activePeriod.semester || '2') === '2' ? 'Genap' : 'Ganjil'})`;
+        await DB.put('tahun_pelajaran', activePeriod);
+      }
 
-        // Default Identitas Sekolah (Terpisah otomatis 02 vs 03)
+      const existingSek = await DB.get('sekolah', `SEK_${scopedId}`);
+      if (!existingSek) {
+        const refSek = await DB.get('sekolah', `SEK_${baseId}`) || {};
+        const kelasLabel = overrideKelasLabel || (ACTIVE_CLASS_KEY === 'K1' ? 'I (Satu)' : 'IV (Empat)');
+        const kelasUpper = String(kelasLabel).toUpperCase();
+        let fase = 'B';
+        if (/\bI\b|\b1\b|SATU|\bII\b|\b2\b|DUA/.test(kelasUpper) && !/\bIII\b|\bIV\b|\bV\b|\bVI\b/.test(kelasUpper)) fase = 'A';
+        else if (/\bV\b|\b5\b|LIMA|\bVI\b|\b6\b|ENAM/.test(kelasUpper) && !/\bIV\b/.test(kelasUpper)) fase = 'C';
+
         await DB.put('sekolah', {
-          id: `SEK_${ACTIVE_PERIOD_ID}`,
-          tahun_id: ACTIVE_PERIOD_ID,
-          nama_sekolah: DEFAULT_SCHOOL_NAME,
-          npsn: DEFAULT_SCHOOL_NPSN,
-          nss: '101030102003',
-          alamat: 'Dusun Bondan, Desa Ujungalang',
-          kelurahan: 'Ujungalang',
-          kecamatan: 'Kampung Laut',
-          kabupaten: 'Kabupaten Cilacap',
-          provinsi: 'Jawa Tengah',
-          kode_pos: '53253',
-          email: DEFAULT_SCHOOL_EMAIL,
-          website: '-',
-          kepsek_nama: 'SUPRIYANTO, S.Pd.SD.',
-          kepsek_nip: '19720514 199803 1 006',
-          guru_nama: 'AHMAD FAUZI, S.Pd.',
-          guru_nip: '19900817 201903 1 008',
-          kelas: 'IV (Empat)',
-          fase: 'B'
+          id: `SEK_${scopedId}`,
+          tahun_id: scopedId,
+          nama_sekolah: refSek.nama_sekolah || DEFAULT_SCHOOL_NAME,
+          npsn: refSek.npsn || DEFAULT_SCHOOL_NPSN,
+          nss: refSek.nss || '101030102003',
+          alamat: refSek.alamat || 'Dusun Bondan, Desa Ujungalang',
+          kelurahan: refSek.kelurahan || 'Ujungalang',
+          kecamatan: refSek.kecamatan || 'Kampung Laut',
+          kabupaten: refSek.kabupaten || 'Kabupaten Cilacap',
+          provinsi: refSek.provinsi || 'Jawa Tengah',
+          kode_pos: refSek.kode_pos || '53253',
+          email: refSek.email || DEFAULT_SCHOOL_EMAIL,
+          website: refSek.website || '-',
+          kepsek_nama: refSek.kepsek_nama || 'SUPRIYANTO, S.Pd.SD.',
+          kepsek_nip: refSek.kepsek_nip || '19720514 199803 1 006',
+          guru_nama: overrideGuruNama || refSek.guru_nama || 'AHMAD FAUZI, S.Pd.',
+          guru_nip: refSek.guru_nip || '19900817 201903 1 008',
+          kelas: kelasLabel,
+          fase
         });
+      }
 
-        // Default Datum / Pengaturan
+      const existingDat = await DB.get('datum', `DAT_${scopedId}`);
+      if (!existingDat) {
         const defaultKktp = {};
-        MAPEL_LIST.forEach(m => defaultKktp[m.kode] = 70);
+        getActiveMapelList(overrideKelasLabel || existingSek?.kelas || 'IV (Empat)').forEach(m => defaultKktp[m.kode] = 70);
         await DB.put('datum', {
-          id: `DAT_${ACTIVE_PERIOD_ID}`,
-          tahun_id: ACTIVE_PERIOD_ID,
+          id: `DAT_${scopedId}`,
+          tahun_id: scopedId,
           tempat_rapor: 'Kampung Laut',
           tanggal_rapor: '20 Juni 2026',
           tanggal_pts: '14 Maret 2026',
@@ -883,124 +926,7 @@
           bobot_asas: 30,
           kktp: defaultKktp
         });
-
-        // Default Proyek P5
-        await DB.put('proyek_p5', {
-          id: `P1_${ACTIVE_PERIOD_ID}`,
-          tahun_id: ACTIVE_PERIOD_ID,
-          nomor: 1,
-          tema: 'Gaya Hidup Berkelanjutan',
-          judul: 'Jaga Ekosistem Segara Anakan, Bersih Lingkunganku',
-          deskripsi: 'Peserta didik mengeksplorasi pengelolaan sampah plastik dan pelestarian hutan mangrove di lingkungan pesisir Segara Anakan sebagai wujud kepedulian terhadap alam.',
-          subelemen: ['D1E4', 'D3E1', 'D6E2']
-        });
-        await DB.put('proyek_p5', {
-          id: `P2_${ACTIVE_PERIOD_ID}`,
-          tahun_id: ACTIVE_PERIOD_ID,
-          nomor: 2,
-          tema: 'Kearifan Lokal',
-          judul: 'Mengenal Budaya & Kuliner Khas Kampung Laut',
-          deskripsi: 'Peserta didik mengenal tradisi sedekah laut, kesenian daerah Cilacap, dan mengolah hasil perikanan lokal secara berkelompok.',
-          subelemen: ['D2E1', 'D3E2', 'D4E2']
-        });
-      } else {
-        const active = periods.find(p => p.is_aktif) || periods[0];
-        ACTIVE_PERIOD_ID = active.id;
       }
-    }
-
-    async function seedSampleData() {
-      const pid = ACTIVE_PERIOD_ID;
-      const sampleSiswa = [
-        { nis: '1041', nisn: '0154829101', nama: 'ADITYA PRATAMA', panggilan: 'Adit', jk: 'L', agama: 'Islam', tempat_lahir: 'Cilacap', tgl_lahir: '2015-04-12', pendidikan_sebelumnya: 'TK Pertiwi Ujungalang', ayah: 'Budi Santoso', ibu: 'Siti Aminah', pekerjaan_ayah: 'Nelayan', pekerjaan_ibu: 'Ibu Rumah Tangga', alamat: 'Dusun Bondan RT 01/02, Ujungalang', ortu_jalan: 'Dusun Bondan RT 01 RW 02', ortu_desa: 'Ujungalang', ortu_kecamatan: 'Kampung Laut', ortu_kabupaten: 'Cilacap', ortu_provinsi: 'Jawa Tengah', wali_nama: '', wali_pekerjaan: '', wali_alamat: '' },
-        { nis: '1042', nisn: '0154829102', nama: 'AISYAH NUR RAHMA', panggilan: 'Aisyah', jk: 'P', agama: 'Islam', tempat_lahir: 'Cilacap', tgl_lahir: '2015-07-23', pendidikan_sebelumnya: 'PAUD Mutiara', ayah: 'Hendra Wijaya', ibu: 'Nurul Hidayah', pekerjaan_ayah: 'Wiraswasta', pekerjaan_ibu: 'Pedagang', alamat: 'Dusun Lempong Pucung RT 02/01', ortu_jalan: 'Dusun Lempong Pucung RT 02 RW 01', ortu_desa: 'Ujungalang', ortu_kecamatan: 'Kampung Laut', ortu_kabupaten: 'Cilacap', ortu_provinsi: 'Jawa Tengah', wali_nama: '', wali_pekerjaan: '', wali_alamat: '' },
-        { nis: '1043', nisn: '0154829103', nama: 'DANIEL KRISTIAWAN', panggilan: 'Daniel', jk: 'L', agama: 'Kristen', tempat_lahir: 'Cilacap', tgl_lahir: '2015-02-19', pendidikan_sebelumnya: 'TK Tunas Harapan', ayah: 'Yohanes Kristiawan', ibu: 'Maria Magdalena', pekerjaan_ayah: 'Petani Tambak', pekerjaan_ibu: 'Ibu Rumah Tangga', alamat: 'Dusun Paniten RT 03/01', ortu_jalan: 'Dusun Paniten RT 03 RW 01', ortu_desa: 'Ujungalang', ortu_kecamatan: 'Kampung Laut', ortu_kabupaten: 'Cilacap', ortu_provinsi: 'Jawa Tengah', wali_nama: '', wali_pekerjaan: '', wali_alamat: '' },
-        { nis: '1044', nisn: '0154829104', nama: 'CLARA NATALIA PUTRI', panggilan: 'Clara', jk: 'P', agama: 'Katolik', tempat_lahir: 'Banyumas', tgl_lahir: '2015-12-25', pendidikan_sebelumnya: 'TK Santa Maria', ayah: 'Antonius Hermawan', ibu: 'Theresia Wulandari', pekerjaan_ayah: 'Guru', pekerjaan_ibu: 'Guru', alamat: 'Dusun Bondan RT 04/02', ortu_jalan: 'Dusun Bondan RT 04 RW 02', ortu_desa: 'Ujungalang', ortu_kecamatan: 'Kampung Laut', ortu_kabupaten: 'Cilacap', ortu_provinsi: 'Jawa Tengah', wali_nama: '', wali_pekerjaan: '', wali_alamat: '' },
-        { nis: '1045', nisn: '0154829105', nama: 'MUHAMMAD RIZKI RAMADHAN', panggilan: 'Rizki', jk: 'L', agama: 'Islam', tempat_lahir: 'Cilacap', tgl_lahir: '2015-06-30', pendidikan_sebelumnya: 'RA Al-Hidayah', ayah: 'Slamet Riyadi', ibu: 'Dewi Sartika', pekerjaan_ayah: 'Nelayan', pekerjaan_ibu: 'Ibu Rumah Tangga', alamat: 'Dusun Motean RT 01/03', ortu_jalan: 'Dusun Motean RT 01 RW 03', ortu_desa: 'Ujungalang', ortu_kecamatan: 'Kampung Laut', ortu_kabupaten: 'Cilacap', ortu_provinsi: 'Jawa Tengah', wali_nama: '', wali_pekerjaan: '', wali_alamat: '' },
-        { nis: '1046', nisn: '0154829106', nama: 'ZAHRA AULIA SAFITRI', panggilan: 'Zahra', jk: 'P', agama: 'Islam', tempat_lahir: 'Cilacap', tgl_lahir: '2015-09-14', pendidikan_sebelumnya: 'PAUD Mutiara', ayah: 'Agus Salim', ibu: 'Rina Marlina', pekerjaan_ayah: 'Pedagang', pekerjaan_ibu: 'Ibu Rumah Tangga', alamat: 'Dusun Klaces RT 02/02', ortu_jalan: 'Dusun Klaces RT 02 RW 02', ortu_desa: 'Ujunggagak', ortu_kecamatan: 'Kampung Laut', ortu_kabupaten: 'Cilacap', ortu_provinsi: 'Jawa Tengah', wali_nama: '', wali_pekerjaan: '', wali_alamat: '' }
-      ];
-
-      const siswaIds = [];
-      for (let i = 0; i < sampleSiswa.length; i++) {
-        const id = `SIS_${pid}_${i + 1}`;
-        siswaIds.push({ id, ...sampleSiswa[i] });
-        await DB.put('peserta_didik', { id, tahun_id: pid, ...sampleSiswa[i] });
-      }
-
-      // Sample LM & TP untuk semua mapel + agama
-      const allMapelCodes = ['AGAMA_ISLAM', 'AGAMA_KRISTEN', 'AGAMA_KATOLIK', ...MAPEL_LIST.filter(m => !m.isAgama).map(m => m.kode)];
-      const sampleTopics = {
-        AGAMA_ISLAM: ['Memahami pesan pokok Q.S. At-Tin dan hadis silaturahmi', 'Meneladani sifat wajib dan mustahil bagi Rasul Allah', 'Membiasakan perilaku amanah dan saling menghargai sesama'],
-        AGAMA_KRISTEN: ['Memahami kehadiran Allah dalam kehidupan sehari-hari', 'Mengasihi sesama manusia tanpa membeda-bedakan', 'Menjaga kelestarian alam ciptaan Tuhan'],
-        AGAMA_KATOLIK: ['Mengenal panggilan dan perutusan sebagai anggota Gereja', 'Mewujudkan kasih dan pengampunan dalam keluarga dan sekolah', 'Bersyukur atas talenta yang dianugerahkan Tuhan'],
-        PPKN: ['Mengidentifikasi nilai-nilai Pancasila dalam kehidupan bermasyarakat', 'Melaksanakan hak dan kewajiban sebagai warga sekolah dan masyarakat', 'Menghargai keberagaman budaya dan suku bangsa Indonesia'],
-        BIND: ['Memahami ide pokok dan informasi rinci dari teks narasi dan informatif', 'Menulis teks prosedur dan cerita pengalaman dengan ejaan yang tepat', 'Berbicara dengan santun saat berdiskusi dan mempresentasikan gagasan'],
-        MTK: ['Melakukan operasi hitung pecahan senilai dan desimal', 'Menghitung luas dan keliling bangun datar (persegi, persegi panjang, segitiga)', 'Menyajikan dan menafsirkan data dalam bentuk piktogram dan diagram batang'],
-        IPAS: ['Menganalisis perubahan wujud zat dan perubahan bentuk energi di sekitar', 'Mendeskripsikan keragaman bentang alam dan kearifan lokal daerah', 'Memahami peran kegiatan ekonomi dalam memenuhi kebutuhan masyarakat'],
-        SMUS: ['Mengidentifikasi pola irama sederhana dan nada pada lagu daerah', 'Menyanyikan lagu wajib dan daerah dengan artikulasi serta tempo yang tepat'],
-        SRUP: ['Mengenal unsur garis, bentuk, warna, dan tekstur pada karya dua dimensi', 'Membuat karya seni rupa kolase dan mozaik dari bahan alam sekitar'],
-        PJOK: ['Mempraktikkan variasi gerak dasar lokomotor, non-lokomotor, dan manipulatif', 'Menerapkan pola hidup sehat dan menjaga kebersihan alat reproduksi'],
-        BJAWA: ['Memahami isi teks geguritan lan crita rakyat Jawa', 'Nggunakake unggah-ungguh basa Jawa (ngoko lan krama) kanthi trep'],
-        BING: ['Mengidentifikasi kosakata aktivitas sehari-hari dan waktu dalam bahasa Inggris', 'Menyusun kalimat sederhana menggunakan pola present continuous']
-      };
-
-      for (const kode of allMapelCodes) {
-        const lmId = `LM_${pid}_${kode}_1`;
-        await DB.put('lingkup_materi', { id: lmId, tahun_id: pid, mapel_kode: kode, kode_lm: 'LM 1', nama: `Lingkup Materi Semester ${pid.endsWith('2') ? 'Genap' : 'Ganjil'}` });
-        const topics = sampleTopics[kode] || ['Menguasai kompetensi dasar mata pelajaran'];
-        const tpIds = [];
-        for (let t = 0; t < topics.length; t++) {
-          const tpId = `TP_${pid}_${kode}_${t + 1}`;
-          tpIds.push(tpId);
-          await DB.put('tujuan_pembelajaran', {
-            id: tpId,
-            tahun_id: pid,
-            mapel_kode: kode,
-            lm_id: lmId,
-            kode_tp: `TP.${t + 1}`,
-            deskripsi: topics[t],
-            aktif: true
-          });
-        }
-
-        // Isi nilai acak realistis (74 - 95) untuk tiap siswa yang relevan
-        for (const s of siswaIds) {
-          if (kode === 'AGAMA_ISLAM' && s.agama !== 'Islam') continue;
-          if (kode === 'AGAMA_KRISTEN' && s.agama !== 'Kristen') continue;
-          if (kode === 'AGAMA_KATOLIK' && s.agama !== 'Katolik') continue;
-
-          const tpScores = {};
-          tpIds.forEach(tid => { tpScores[tid] = Math.floor(75 + Math.random() * 21); });
-          await DB.put('penilaian_formatif', { id: `FORM_${pid}_${kode}_${s.id}`, tahun_id: pid, siswa_id: s.id, mapel_kode: kode, nilai: tpScores });
-
-          const aslmScores = {};
-          aslmScores[lmId] = Math.floor(75 + Math.random() * 21);
-          await DB.put('penilaian_aslm', { id: `ASLM_${pid}_${kode}_${s.id}`, tahun_id: pid, siswa_id: s.id, mapel_kode: kode, nilai: aslmScores });
-
-          const asasVal = Math.floor(74 + Math.random() * 22);
-          await DB.put('penilaian_asas', { id: `ASAS_${pid}_${kode}_${s.id}`, tahun_id: pid, siswa_id: s.id, mapel_kode: kode, nilai: asasVal });
-        }
-      }
-
-      // Sample Absensi, Pramuka, Kesehatan, Prestasi, Kenaikan
-      for (let i = 0; i < siswaIds.length; i++) {
-        const s = siswaIds[i];
-        await DB.put('absensi', { id: `ABS_${pid}_${s.id}`, tahun_id: pid, siswa_id: s.id, sakit: i % 2, izin: i % 3 === 0 ? 1 : 0, alpha: 0 });
-        await DB.put('kesehatan', { id: `SEH_${pid}_${s.id}`, tahun_id: pid, siswa_id: s.id, tinggi: 132 + i * 2, berat: 28 + i * 2, pendengaran: 'Baik', penglihatan: 'Baik', gigi: 'Baik' });
-        await DB.put('pramuka', { id: `PRM_${pid}_${s.id}`, tahun_id: pid, siswa_id: s.id, spiritual: 88, sosial: 90, keterampilan: 86 });
-        await DB.put('saran', { id: `SAR_${pid}_${s.id}`, tahun_id: pid, siswa_id: s.id, catatan: `Ananda ${s.panggilan} menunjukkan perkembangan belajar yang sangat positif dan aktif berpartisipasi dalam kegiatan kelas. Terus pertahankan semangat membaca dan berlatih!` });
-        await DB.put('kenaikan_kelas', { id: `KEN_${pid}_${s.id}`, tahun_id: pid, siswa_id: s.id, status: 'NAIK', ke_kelas: 'V (Lima)' });
-      }
-
-      await DB.put('prestasi', {
-        id: `PRES_${pid}_1`,
-        tahun_id: pid,
-        siswa_id: siswaIds[1].id,
-        jenis: 'Lomba MAPSI (Cerdas Cermat PAI)',
-        peringkat: 'Juara 1',
-        tingkat: 'Kecamatan Kampung Laut',
-        keterangan: 'Mewakili Korwil Bidang Pendidikan Kec. Kampung Laut'
-      });
     }
 
     /**
@@ -1389,7 +1315,7 @@
       document.getElementById('form-sekolah').onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
-        const updated = { id: `SEK_${pid}`, tahun_id: pid };
+        const updated = { ...data, id: `SEK_${pid}`, tahun_id: pid };
         fd.forEach((v, k) => updated[k] = v);
         await DB.put('sekolah', updated);
         await renderSidebarAndHeader();
@@ -1539,10 +1465,10 @@
                 <input name="nisn" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
               </div>
               <div class="sm:col-span-2">
-              <label class="block font-semibold text-slate-700 mb-1">Nama Lengkap Peserta Didik *</label>
-              <input name="nama" required class="w-full px-3 py-2 rounded-xl border border-slate-300 capitalize" />
-            </div>
-            <div>
+                <label class="block font-semibold text-slate-700 mb-1">Nama Lengkap Peserta Didik *</label>
+                <input name="nama" required class="w-full px-3 py-2 rounded-xl border border-slate-300 capitalize" />
+              </div>
+              <div>
                 <label class="block font-semibold text-slate-700 mb-1">Nama Panggilan</label>
                 <input name="panggilan" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
               </div>
@@ -1664,7 +1590,7 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${list.length === 0 ? `<tr><td colspan="8" class="px-4 py-10 text-center text-slate-400">Belum ada data siswa. Klik "Tambah Siswa Baru" atau "Simulasi Data".</td></tr>` :
+                  ${list.length === 0 ? `<tr><td colspan="8" class="px-4 py-10 text-center text-slate-400">Belum ada data siswa. Klik "Tambah Siswa Baru" atau "Impor Siswa Excel".</td></tr>` :
                   list.map((s, idx) => `
                     <tr class="hover:bg-slate-50/80">
                       <td class="px-4 py-3 text-center font-semibold text-slate-500">${idx + 1}</td>
@@ -2098,12 +2024,9 @@
         ...activeMapels.filter(m => !m.isAgama).map(m => ({ kode: m.kode, nama: m.nama, tab: m.nama.replace(/[:\\/?*\[\]]/g, '').slice(0, 31) }))
       ];
 
-      const existingLMs = await DB.getAll('lingkup_materi', pid);
-      const existingTPs = await DB.getAll('tujuan_pembelajaran', pid);
-
       const wb = XLSX.utils.book_new();
-      const maxCols = 5; // LM 1 s.d. LM 5 (B1:F1)
-      const maxTpRows = 5; // TP1 s.d. TP5 (A3:A7)
+      const maxCols = 5;
+      const maxTpRows = 5;
 
       const thinBorder = {
         top: { style: 'thin', color: { rgb: '334155' } },
@@ -2113,15 +2036,12 @@
       };
 
       allMapel.forEach(m => {
-        // Baris 1: Nomor (A1:A2 merged) | LM 1 | LM 2 | LM 3 | LM 4 | LM 5
         const row1Header = ['Nomor'];
         for (let c = 1; c <= maxCols; c++) row1Header.push(`LM ${c}`);
 
-        // Baris 2: A2 kosong (hasil merge A1:A2) | B2:F2 kosong siap diisi LM 1 s.d. LM 5
         const row2IsiLM = [''];
         for (let c = 0; c < maxCols; c++) row2IsiLM.push('');
 
-        // Baris 3 - 7: A3='TP1' s.d. A7='TP5' | B3:F7 kosong siap diisi TP
         const tpMatrix = Array.from({ length: maxTpRows }, (_, rIdx) => [
           `TP${rIdx + 1}`,
           ...Array(maxCols).fill('')
@@ -2129,11 +2049,8 @@
 
         const aoa = [row1Header, row2IsiLM, ...tpMatrix];
         const ws = XLSX.utils.aoa_to_sheet(aoa);
-
-        // Merge A1 dan A2 untuk label "Nomor"
         ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 1, c: 0 } }];
 
-        // Styling header, border & wrapText agar rapi saat dibuka di Excel
         for (let R = 0; R < aoa.length; R++) {
           for (let C = 0; C <= maxCols; C++) {
             const ref = XLSX.utils.encode_cell({ r: R, c: C });
@@ -2207,7 +2124,6 @@
           const kodeMapel = resolveMapelFromSheetName(sheetName);
           if (!kodeMapel) continue;
 
-          // Baca matrix sel mentah (Baris 1: Nomor | LM 1 | LM 2 ..., Baris 2: Isi LM, Baris 3 dst: TP)
           const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
           if (!aoa || aoa.length < 2) continue;
 
@@ -2218,14 +2134,12 @@
             const rawHeaderLM = String(headerRow[colIdx] || '').trim();
             const isiLM = String(lmDescRow[colIdx] || '').trim();
 
-            // Kumpulkan semua TP di kolom ini (mulai baris indeks 2 / baris Excel ke-3 ke bawah)
             const colTPs = [];
             for (let rowIdx = 2; rowIdx < aoa.length; rowIdx++) {
               const tpText = String((aoa[rowIdx] || [])[colIdx] || '').trim();
               if (tpText) colTPs.push(tpText);
             }
 
-            // Lewati kolom LM jika isi LM maupun daftar TP-nya kosong
             if (!isiLM && colTPs.length === 0) continue;
 
             const kodeLm = rawHeaderLM || `LM ${colIdx}`;
@@ -2243,7 +2157,6 @@
             if (!foundLm) existingLMs.push(lmObj);
             lmCount++;
 
-            // Reset nomor TP mulai dari TP.1 untuk setiap Lingkup Materi (LM)
             let lmTpSeq = existingTPs.filter(x => x.mapel_kode === kodeMapel && x.lm_id === lmObj.id).length;
 
             for (let t = 0; t < colTPs.length; t++) {
@@ -2296,7 +2209,6 @@
       const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === mapelKode);
       const rawTps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
 
-      // Kelompokkan TP berdasarkan masing-masing LM (LM 1 -> TP-nya, LM 2 -> TP-nya, dst.)
       const formatifGroups = [];
       const assignedTpIds = new Set();
       lms.forEach(lm => {
@@ -2355,7 +2267,6 @@
             </div>
           </div>
 
-          <!-- Info Bar Template & Impor Dinamis -->
           <div class="bg-blue-50/70 border border-blue-200/80 rounded-2xl px-4 py-3 text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div class="flex items-start sm:items-center gap-2">
               <i class="fa-solid fa-circle-info text-blue-600 mt-0.5 sm:mt-0"></i>
@@ -2521,7 +2432,6 @@
         deskripsi: desc
       });
 
-      // Update tampilan sel langsung tanpa reload penuh
       const elAvgF = document.getElementById(`avg-form-${siswaId}`);
       if (elAvgF) elAvgF.textContent = avgForm !== null ? avgForm.toFixed(1) : '-';
 
@@ -2577,7 +2487,6 @@
       const aslmRecords = await DB.getAll('penilaian_aslm', pid);
       const asasRecords = await DB.getAll('penilaian_asas', pid);
 
-      // Kelompokkan TP per LM persis seperti tampilan tabel penilaian di web
       const formatifGroups = [];
       const assignedTpIds = new Set();
       lms.forEach(lm => {
@@ -2601,7 +2510,6 @@
       }
       const orderedTps = formatifGroups.flatMap(g => g.tps);
 
-      // Susun Header 2 Baris (Baris 1: Kelompok LM, Baris 2: Kode TP & Kode LM)
       const row1 = ['No', 'NIS', 'Nama Peserta Didik'];
       const row2 = ['', '', ''];
       const merges = [
@@ -2633,7 +2541,6 @@
       row2.push('');
       merges.push({ s: { r: 0, c: asasColIdx }, e: { r: 1, c: asasColIdx } });
 
-      // Baris data siswa (menyertakan nilai existing jika sudah pernah diisi)
       const rows = siswa.map((s, idx) => {
         const fRec = formRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode)?.nilai || {};
         const lRec = aslmRecords.find(r => r.siswa_id === s.id && r.mapel_kode === mapelKode)?.nilai || {};
@@ -2695,7 +2602,6 @@
       ];
       XLSX.utils.book_append_sheet(wb, wsInput, 'INPUT_NILAI');
 
-      // Sheet 2: Keterangan Kode TP & LM sebagai panduan guru saat mengisi Excel
       const infoRows = [
         ['PANDUAN PENGISIAN TEMPLATE NILAI RAPOR IKM'],
         ['Mata Pelajaran', mapelNama],
@@ -2756,7 +2662,6 @@
         const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === mapelKode);
         const rawTps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
 
-        // Susun urutan TP persis sama dengan urutan saat ekspor template
         const formatifGroups = [];
         const assignedTpIds = new Set();
         lms.forEach(lm => {
@@ -2768,7 +2673,6 @@
         if (ungroupedTps.length > 0) formatifGroups.push({ kode: 'Formatif', tps: ungroupedTps });
         const orderedTps = formatifGroups.flatMap(g => g.tps);
 
-        // Deteksi format 2 baris header (template baru) vs 1 baris header (template lama)
         const r0 = aoa[0] || [];
         const r1 = aoa[1] || [];
         const isTwoRowHeader = String(r1[0] || '').trim() === '' && String(r1[1] || '').trim() === '' && String(r1[2] || '').trim() === '';
@@ -2787,7 +2691,6 @@
           if (isTwoRowHeader) {
             let colIdx = 3;
 
-            // 1. Baca kolom Formatif sesuai urutan LM & TP (otomatis bulatkan jika desimal/koma)
             if (orderedTps.length > 0) {
               const formId = `FORM_${pid}_${mapelKode}_${siswa.id}`;
               const existingForm = await DB.get('penilaian_formatif', formId) || { id: formId, tahun_id: pid, siswa_id: siswa.id, mapel_kode: mapelKode, nilai: {} };
@@ -2799,7 +2702,6 @@
               await DB.put('penilaian_formatif', existingForm);
             }
 
-            // 2. Baca 1 kolom ASLM tunggal (otomatis bulatkan jika desimal/koma)
             if (colIdx < row.length) {
               const parsedAslm = parseRoundedScore(row[colIdx++]);
               const aslmId = `ASLM_${pid}_${mapelKode}_${siswa.id}`;
@@ -2808,7 +2710,6 @@
               await DB.put('penilaian_aslm', existingAslm);
             }
 
-            // 3. Baca kolom ASAS (otomatis bulatkan jika desimal/koma)
             if (colIdx < row.length) {
               const parsedAsas = parseRoundedScore(row[colIdx]);
               await DB.put('penilaian_asas', {
@@ -2820,7 +2721,6 @@
               });
             }
           } else {
-            // Fallback kompatibilitas file template 1 baris header lama
             const headerMap = {};
             r0.forEach((h, i) => { headerMap[String(h).trim()] = row[i]; });
 
@@ -2876,7 +2776,6 @@
 
     // --- G. REKAP GABUNGAN AGAMA (Sheet: agama rekap & AGAMA PTS & PAS) ---
     async function getUnifiedStudentGrade(siswa, mapelKode, datum, allDataCache) {
-      const pid = ACTIVE_PERIOD_ID;
       let targetKode = mapelKode;
       if (mapelKode === 'PAI') {
         const ag = (siswa.agama || 'Islam').toLowerCase();
@@ -3070,7 +2969,6 @@
                     <td class="px-2 py-1.5 border border-slate-400 text-center font-bold">${rankMap[r.id] || ''}</td>
                   </tr>
                 `).join('')}
-                <!-- 2 Baris Jarak Kosong Sebelum Nilai Terendah -->
                 <tr>
                   <td class="px-2 py-2 border border-slate-400">&nbsp;</td>
                   <td class="px-2 py-2 border border-slate-400"></td>
@@ -3243,7 +3141,6 @@
                     ` : ''}
                   </tr>
                 `).join('')}
-                <!-- 2 Baris Jarak Kosong Sebelum Nilai Terendah -->
                 <tr>
                   <td class="px-2 py-2 border border-slate-400">&nbsp;</td>
                   <td class="px-2 py-2 border border-slate-400"></td>
@@ -3358,7 +3255,6 @@
 
       container.innerHTML = `
         <div class="space-y-5">
-          <!-- Pengaturan Proyek (PROYEK1 / PROYEK2) -->
           <form id="form-proyek-cfg" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -3396,7 +3292,6 @@
             </div>
           </form>
 
-          <!-- Lembar Observasi Penilaian Proyek (PENILAIAN1 / PENILAIAN2) -->
           <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <div class="text-xs font-bold text-slate-800">Lembar Observasi Perkembangan Siswa (Sheet: PENILAIAN${nomor})</div>
@@ -3854,7 +3749,6 @@
         }
       }
 
-      // 1. Kalimat Analisis Akademik Keseluruhan (Tanpa menyebut nama mata pelajaran)
       let kalimatNilai = '';
       if (scoredMapels.length > 0) {
         const avgAll = scoredMapels.reduce((sum, v) => sum + v, 0) / scoredMapels.length;
@@ -3876,7 +3770,6 @@
         kalimatNilai = `Selama satu semester ini ananda ${namaPanggilan} mengikuti kegiatan pembelajaran di kelas dengan baik. Terus tingkatkan semangat belajar dan rasa percaya dirimu.`;
       }
 
-      // 2. Kalimat Analisis Kehadiran (Absensi)
       const abs = absAll.find(a => a.siswa_id === s.id) || { sakit: 0, izin: 0, alpha: 0 };
       const sakit = Number(abs.sakit || 0);
       const izin = Number(abs.izin || 0);
@@ -4009,7 +3902,6 @@
       const siswa = cache.siswa;
       const prestasiList = await DB.getAll('prestasi', pid);
 
-      // Hitung Ranking Kelas 1 - 5 otomatis dari Leger Nilai Akhir
       const rankCalcRows = [];
       for (const s of siswa) {
         let total = 0;
@@ -4035,13 +3927,15 @@
         .map(r => ({ ...r, rank: rankMap[r.id] }))
         .sort((a, b) => a.rank - b.rank || (a.nis || '').localeCompare(b.nis || ''));
 
+      const savedBg = sekolah.piagam_bg || localStorage.getItem(`ERAPOR_PIAGAM_BG_${SCHOOL_TENANT_ID}`);
+
       container.innerHTML = `
         <div class="space-y-5">
           <!-- BAGIAN 0: PENGATURAN GAMBAR TEMPLATE PIAGAM -->
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
-              ${sekolah.piagam_bg
-                ? `<img src="${sekolah.piagam_bg}" alt="Template Piagam" class="w-28 h-20 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shrink-0" />`
+              ${savedBg
+                ? `<img src="${savedBg}" alt="Template Piagam" class="w-28 h-20 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shrink-0" />`
                 : `<div class="w-28 h-20 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[10px] text-slate-400 text-center px-2 shrink-0">Desain Bawaan</div>`
               }
               <div>
@@ -4054,7 +3948,7 @@
                 <i class="fa-solid fa-file-image mr-1.5"></i> Impor Gambar Piagam
                 <input type="file" accept="image/*" onchange="uploadBackgroundPiagam(event)" class="hidden" />
               </label>
-              ${sekolah.piagam_bg ? `
+              ${savedBg ? `
                 <button onclick="resetBackgroundPiagam()" class="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition">
                   Hapus Gambar
                 </button>
@@ -4182,7 +4076,7 @@
       };
     }
 
-    // 4. Helper Logo Permanen & Logo Sekolah untuk Piagam Penghargaan
+    // 4. Helper Logo Permanen & Background Gambar Piagam Penghargaan
     function getLogoTutWuriSVG() {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
         <polygon points="60,6 108,34 108,86 60,114 12,86 12,34" fill="#38bdf8" stroke="#0369a1" stroke-width="4"/>
@@ -4199,56 +4093,52 @@
 
     function getLogoCilacapSVG() {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 130">
-        <path d="M12 10 L98 10 L98 76 Q98 108 55 124 Q12 108 12 76 Z" fill="#1d4ed8" stroke="#0f172a" stroke-width="4"/>
-        <path d="M18 16 L92 16 L92 75 Q92 102 55 117 Q18 102 18 75 Z" fill="#3b82f6" stroke="#facc15" stroke-width="2.5"/>
-        <rect x="22" y="18" width="66" height="15" rx="3" fill="#dc2626"/>
-        <text x="55" y="29" font-family="Arial,sans-serif" font-size="10" font-weight="bold" text-anchor="middle" fill="#ffffff">CILACAP</text>
-        <polygon points="55,36 58,43 65,43 59,47 61,54 55,50 49,54 51,47 45,43 52,43" fill="#facc15"/>
-        <rect x="44" y="56" width="22" height="34" rx="4" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
-        <circle cx="55" cy="66" r="4" fill="#facc15"/>
-        <path d="M22 92 Q38 86 55 92 Q72 98 88 92 L88 102 Q55 116 22 102 Z" fill="#15803d"/>
-        <path d="M24 38 Q18 65 34 90" fill="none" stroke="#facc15" stroke-width="3.5" stroke-linecap="round"/>
-        <path d="M86 38 Q92 65 76 90" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round"/>
+        <path d="M12,12 L98,12 L98,74 Q98,108 55,124 Q12,108 12,74 Z" fill="#1d4ed8" stroke="#0f172a" stroke-width="4"/>
+        <path d="M18,18 L92,18 L92,72 Q92,102 55,116 Q18,102 18,72 Z" fill="#38bdf8" stroke="#facc15" stroke-width="2.5"/>
+        <polygon points="55,22 58,31 68,31 60,37 63,46 55,40 47,46 50,37 42,31 52,31" fill="#facc15"/>
+        <path d="M24,84 Q40,76 55,84 Q70,92 86,84 L86,98 Q55,112 24,98 Z" fill="#0369a1"/>
+        <rect x="28" y="96" width="54" height="12" rx="4" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+        <text x="55" y="105" font-family="Arial,sans-serif" font-size="7" font-weight="bold" text-anchor="middle" fill="#0f172a">CILACAP</text>
       </svg>`;
       return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
     }
 
     function getDefaultLogoSekolahSVG(namaSekolah = 'SD NEGERI') {
-      const shortName = String(namaSekolah || 'SD NEGERI').toUpperCase().slice(0, 20);
+      const numMatch = String(namaSekolah).match(/\b0?([1-9])\b/);
+      const badgeNum = numMatch ? `0${numMatch[1]}` : 'SD';
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
-        <circle cx="60" cy="60" r="54" fill="#facc15" stroke="#1e293b" stroke-width="4"/>
-        <circle cx="60" cy="60" r="41" fill="#ffffff" stroke="#1e293b" stroke-width="2.5"/>
-        <text x="60" y="21" font-family="Arial,sans-serif" font-size="7.5" font-weight="bold" text-anchor="middle" fill="#0f172a">${escapeHtml(shortName)}</text>
-        <polygon points="60,30 63,37 70,37 64,41 66,48 60,44 54,48 56,41 50,37 57,37" fill="#dc2626"/>
-        <path d="M38 56 L60 63 L82 56 L82 76 L60 83 L38 76 Z" fill="#38bdf8" stroke="#0f172a" stroke-width="2"/>
-        <line x1="60" y1="63" x2="60" y2="83" stroke="#0f172a" stroke-width="2"/>
-        <text x="60" y="106" font-family="Arial,sans-serif" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#0f172a">CILACAP</text>
+        <circle cx="60" cy="60" r="54" fill="#1e3a8a" stroke="#facc15" stroke-width="4"/>
+        <circle cx="60" cy="60" r="45" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+        <path d="M32 68 L60 76 L88 68 L88 84 L60 92 L32 84 Z" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.5"/>
+        <line x1="60" y1="76" x2="60" y2="92" stroke="#1e3a8a" stroke-width="2"/>
+        <polygon points="60,24 66,42 84,42 70,52 75,68 60,58 45,68 50,52 36,42 54,42" fill="#f59e0b" stroke="#b45309" stroke-width="1.5"/>
+        <text x="60" y="54" font-family="Arial,sans-serif" font-size="11" font-weight="900" text-anchor="middle" fill="#1e3a8a">${badgeNum}</text>
       </svg>`;
       return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
     }
 
-    async function uploadLogoSekolahPiagam(event) {
-      const file = event.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const pid = ACTIVE_PERIOD_ID;
-        const sek = await DB.get('sekolah', `SEK_${pid}`) || { id: `SEK_${pid}`, tahun_id: pid };
-        sek.logo_sekolah = e.target.result;
-        await DB.put('sekolah', sek);
-        showToast('Logo sekolah untuk Piagam berhasil diperbarui!');
-        navigate('prestasi_piagam');
-      };
-      reader.readAsDataURL(file);
-    }
-
-    async function resetLogoSekolahPiagam() {
-      const pid = ACTIVE_PERIOD_ID;
-      const sek = await DB.get('sekolah', `SEK_${pid}`) || { id: `SEK_${pid}`, tahun_id: pid };
-      delete sek.logo_sekolah;
-      await DB.put('sekolah', sek);
-      showToast('Logo sekolah dikembalikan ke default.');
-      navigate('prestasi_piagam');
+    function compressImageDataUrl(dataUrl, maxWidth = 1754, quality = 0.85) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxWidth) {
+            h = Math.round((h * maxWidth) / w);
+            w = maxWidth;
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
     }
 
     async function uploadBackgroundPiagam(event) {
@@ -4256,26 +4146,52 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = async (e) => {
-        const pid = ACTIVE_PERIOD_ID;
-        const sek = await DB.get('sekolah', `SEK_${pid}`) || { id: `SEK_${pid}`, tahun_id: pid };
-        sek.piagam_bg = e.target.result;
-        await DB.put('sekolah', sek);
-        showToast('Gambar background piagam berhasil diimpor!');
-        navigate('prestasi_piagam');
+        try {
+          const compressedBg = await compressImageDataUrl(e.target.result, 1754, 0.85);
+          localStorage.setItem(`ERAPOR_PIAGAM_BG_${SCHOOL_TENANT_ID}`, compressedBg);
+          if (window.CloudSync?.enabled) {
+            await window.CloudSync.pushMeta(SCHOOL_TENANT_ID, { piagam_bg: compressedBg }).catch(() => {});
+          }
+          const periods = await DB.getAll('tahun_pelajaran');
+          for (const p of periods) {
+            const sek = await DB.get('sekolah', `SEK_${p.id}`) || { id: `SEK_${p.id}`, tahun_id: p.id };
+            sek.piagam_bg = compressedBg;
+            await DB.put('sekolah', sek);
+          }
+          const curSek = await DB.get('sekolah', `SEK_${ACTIVE_PERIOD_ID}`) || { id: `SEK_${ACTIVE_PERIOD_ID}`, tahun_id: ACTIVE_PERIOD_ID };
+          curSek.piagam_bg = compressedBg;
+          await DB.put('sekolah', curSek);
+
+          showToast('Gambar background piagam berhasil disimpan permanen!');
+          navigate('prestasi_piagam');
+        } catch (err) {
+          showToast('Gagal menyimpan gambar piagam: ' + err.message, 'error');
+        }
       };
       reader.readAsDataURL(file);
     }
 
     async function resetBackgroundPiagam() {
-      const pid = ACTIVE_PERIOD_ID;
-      const sek = await DB.get('sekolah', `SEK_${pid}`) || { id: `SEK_${pid}`, tahun_id: pid };
-      delete sek.piagam_bg;
-      await DB.put('sekolah', sek);
+      localStorage.removeItem(`ERAPOR_PIAGAM_BG_${SCHOOL_TENANT_ID}`);
+      if (window.CloudSync?.enabled) {
+        await window.CloudSync.pushMeta(SCHOOL_TENANT_ID, { piagam_bg: '' }).catch(() => {});
+      }
+      const periods = await DB.getAll('tahun_pelajaran');
+      for (const p of periods) {
+        const sek = await DB.get('sekolah', `SEK_${p.id}`);
+        if (sek && sek.piagam_bg) {
+          delete sek.piagam_bg;
+          await DB.put('sekolah', sek);
+        }
+      }
+      const curSek = await DB.get('sekolah', `SEK_${ACTIVE_PERIOD_ID}`) || { id: `SEK_${ACTIVE_PERIOD_ID}`, tahun_id: ACTIVE_PERIOD_ID };
+      delete curSek.piagam_bg;
+      await DB.put('sekolah', curSek);
       showToast('Desain piagam dikembalikan ke bawaan.');
       navigate('prestasi_piagam');
     }
 
-    // 4B. Cetak Piagam Penghargaan Khusus Peringkat Kelas 1 - 5 (Format Gelombang Merah-Emas-Abu atau Gambar Impor Sendiri)
+    // 4B. Cetak Piagam Penghargaan Khusus Peringkat Kelas 1 - 5
     async function printPiagamRanking(siswaId, peringkatKe, avgOverride = null) {
       const rankNum = Number(peringkatKe);
       if (isNaN(rankNum) || rankNum < 1 || rankNum > 5) {
@@ -4293,7 +4209,6 @@
       ]);
       if (!s) return;
 
-      // Hitung rata-rata nilai siswa jika belum dikirim
       let rataStr = avgOverride;
       if (!rataStr) {
         const activeMapels = getActiveMapelList(sekolah?.kelas);
@@ -4321,14 +4236,12 @@
       const logoTutWuri = getLogoTutWuriSVG();
       const logoCilacap = getLogoCilacapSVG();
       const logoSekolah = sekolah?.logo_sekolah || getDefaultLogoSekolahSVG(sekolah?.nama_sekolah || 'SD NEGERI');
-      const customBg = sekolah?.piagam_bg || '';
+      const customBg = sekolah?.piagam_bg || localStorage.getItem(`ERAPOR_PIAGAM_BG_${SCHOOL_TENANT_ID}`) || '';
 
       const html = customBg ? `
         <div class="print-page" style="padding:0; margin:0; box-sizing:border-box; width:297mm; height:210mm; position:relative; overflow:hidden; background:#ffffff;">
-          <!-- Gambar Template Piagam Utuh Tanpa Diciutkan -->
           <img src="${customBg}" alt="Template Piagam" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain; z-index:1; pointer-events:none;" />
 
-          <!-- Teks Data Siswa, Peringkat, & Tanda Tangan (Proporsional dengan Gambar Template) -->
           <div style="position:relative; z-index:2; width:100%; height:100%; box-sizing:border-box; padding:71mm 22mm 18mm 22mm; text-align:center; font-family:'Times New Roman', Georgia, serif; color:#0f172a; display:flex; flex-direction:column; justify-content:space-between;">
             <div>
               <div style="font-family:Arial, Helvetica, sans-serif; font-size:28pt; font-weight:900; color:#d97706; letter-spacing:0.8px; line-height:1.15; margin-bottom:5px;">
@@ -4354,7 +4267,6 @@
               </div>
             </div>
 
-            <!-- Tanda Tangan Kepala Sekolah & Wali Kelas -->
             <table style="width:84%; margin:0 auto; font-family:Arial, Helvetica, sans-serif; font-size:12.5pt; line-height:1.35; color:#0f172a;">
               <tr>
                 <td style="width:45%; text-align:center; vertical-align:top;">
@@ -4378,24 +4290,19 @@
         <div class="print-page" style="padding:8mm; box-sizing:border-box;">
           <div style="position:relative; width:100%; min-height:178mm; border:2px solid #cbd5e1; overflow:hidden; background:#f8fafc; font-family:'Times New Roman', Georgia, serif; color:#1e293b; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between;">
             
-            <!-- Ornamen Gelombang Atas (Merah - Emas - Abu) -->
             <svg viewBox="0 0 1000 175" preserveAspectRatio="none" style="position:absolute; top:0; left:0; width:100%; height:135px; z-index:1; pointer-events:none;">
               <path d="M0,0 L1000,0 L1000,82 Q830,132 660,72 Q560,34 500,14 Q440,34 340,72 Q170,132 0,82 Z" fill="#dc2626"/>
               <path d="M0,82 Q170,132 340,72 Q440,34 500,14 Q560,34 660,72 Q830,132 1000,82 L1000,98 Q830,148 660,88 Q560,48 500,26 Q440,48 340,88 Q170,148 0,98 Z" fill="#eab308"/>
               <path d="M0,98 Q170,148 340,88 Q440,48 500,26 Q560,48 660,88 Q830,148 1000,98 L1000,132 Q830,175 660,115 Q560,72 500,48 Q440,72 340,115 Q170,175 0,132 Z" fill="#e2e8f0" opacity="0.85"/>
             </svg>
 
-            <!-- Ornamen Gelombang Bawah (Abu - Emas - Merah) -->
             <svg viewBox="0 0 1000 175" preserveAspectRatio="none" style="position:absolute; bottom:0; left:0; width:100%; height:130px; z-index:1; pointer-events:none;">
               <path d="M0,175 L1000,175 L1000,92 Q830,42 660,102 Q560,140 500,162 Q440,140 340,102 Q170,42 0,92 Z" fill="#dc2626"/>
               <path d="M0,92 Q170,42 340,102 Q440,140 500,162 Q560,140 660,102 Q830,42 1000,92 L1000,76 Q830,26 660,86 Q560,126 500,148 Q440,126 340,86 Q170,26 0,76 Z" fill="#eab308"/>
               <path d="M0,76 Q170,26 340,86 Q440,126 500,148 Q560,126 660,86 Q830,26 1000,76 L1000,44 Q830,0 660,60 Q560,102 500,126 Q440,102 340,60 Q170,0 0,44 Z" fill="#e2e8f0" opacity="0.85"/>
             </svg>
 
-            <!-- Konten Utama Piagam -->
             <div style="position:relative; z-index:2; padding:18px 36px 22px 36px; text-align:center;">
-              
-              <!-- Baris 3 Logo: Tut Wuri (Kiri) - Kab. Cilacap (Tengah Atas) - Logo Sekolah (Kanan) -->
               <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:2px;">
                 <div style="padding-top:38px; padding-left:10px;">
                   <img src="${logoTutWuri}" alt="Tut Wuri Handayani" style="width:68px; height:68px; object-fit:contain;" />
@@ -4408,7 +4315,6 @@
                 </div>
               </div>
 
-              <!-- Judul PIAGAM PENGHARGAAN -->
               <div style="font-family:Arial, Helvetica, sans-serif; font-size:25pt; font-weight:900; line-height:1.05; letter-spacing:1.5px; color:#facc15; -webkit-text-stroke:1.2px #b45309; text-shadow:1px 2px 2px rgba(0,0,0,0.2); margin-top:-14px; margin-bottom:8px;">
                 PIAGAM<br>PENGHARGAAN
               </div>
@@ -4439,7 +4345,6 @@
                 ${escapeHtml(datum?.tempat_rapor || sekolah?.kelurahan || 'Ujungalang')}, ${escapeHtml(datum?.tanggal_rapor || '')}
               </div>
 
-              <!-- Tanda Tangan & Badge Kurikulum Merdeka -->
               <table style="width:100%; font-family:Arial, Helvetica, sans-serif; font-size:10.5pt; color:#0f172a; margin-top:2px;">
                 <tr>
                   <td style="width:36%; text-align:center; vertical-align:top;">
@@ -4487,7 +4392,6 @@
 
       const html = `
         <div class="print-page" style="font-family:Arial, Helvetica, sans-serif; color:#000; padding:6mm 7mm; box-sizing:border-box; width:100%; max-width:210mm;">
-          <!-- Header Resmi Laporan ke Kepala Sekolah -->
           <div style="text-align:center; font-weight:800; font-size:11pt; line-height:1.35; margin-bottom:8px;">
             <div>${escapeHtml(judulUtama)} ${semLabel}</div>
             <div>TAHUN PELAJARAN ${escapeHtml(period?.tahun || '2025/2026')}</div>
@@ -4498,7 +4402,6 @@
             KELAS : ${escapeHtml((sekolah?.kelas || 'IV (EMPAT)').toUpperCase())}
           </div>
 
-          <!-- Tabel Rekapitulasi Pas A4 -->
           <div style="width:100%;">
             <style>
               .ks-report-wrap { width: 100%; }
@@ -4551,7 +4454,6 @@
             </div>
           </div>
 
-          <!-- Tanda Tangan Mengetahui Kepala Sekolah & Guru Kelas -->
           <table style="width:100%; font-size:9pt; margin-top:16px; color:#000;">
             <tr>
               <td style="width:8%;"></td>
@@ -4649,25 +4551,21 @@
       aoa.push([(sekolah?.nama_sekolah || 'SD NEGERI').toUpperCase()]);
       aoa.push([`KELAS : ${(sekolah?.kelas || 'IV (EMPAT)').toUpperCase()}`]);
 
-      // Baris Header 1 (Index 4)
       const h1 = ['Nomor', '', 'Nama siswa', 'Nilai Mata Pelajaran'];
       for (let i = 1; i < activeMapels.length; i++) h1.push('');
       h1.push('JML', 'Rata2', 'RANK');
       aoa.push(h1);
 
-      // Baris Header 2 - Singkatan Mapel (Index 5)
       const h2 = ['Ur', 'Induk', ''];
       activeMapels.forEach(m => h2.push(EXCEL_MAPEL_SHORT[m.kode] || m.singkat));
       h2.push('', '', '');
       aoa.push(h2);
 
-      // Baris Header 3 - KKTP (Index 6)
       const h3 = ['', '', ''];
       activeMapels.forEach(m => h3.push(cache.datum?.kktp?.[m.kode] ?? 70));
       h3.push('', '', '');
       aoa.push(h3);
 
-      // Data Siswa (Mulai Index 7)
       rowsData.forEach((r, idx) => {
         const row = [idx + 1, r.nis ? (isNaN(Number(r.nis)) ? r.nis : Number(r.nis)) : '', r.nama];
         activeMapels.forEach(m => row.push(r.scores[m.kode] ?? ''));
@@ -4675,11 +4573,9 @@
         aoa.push(row);
       });
 
-      // 2 Baris Jarak Kosong Sebelum Nilai Terendah (Tetap ber-border seperti Excel)
       aoa.push(Array(totalCols).fill(''));
       aoa.push(Array(totalCols).fill(''));
 
-      // Baris Ringkasan Bawah
       const rMin = ['', '', 'Nilai Terendah', ...activeMapels.map(m => stats[m.kode].min), '', '', ''];
       const rMax = ['', '', 'Nilai Tertinggi', ...activeMapels.map(m => stats[m.kode].max), '', '', ''];
       const rSum = ['', '', 'Jumlah', ...activeMapels.map(m => stats[m.kode].sum), '', '', ''];
@@ -4687,7 +4583,6 @@
       aoa.push(rMin, rMax, rSum, rAvg);
       const lastTableRowIdx = aoa.length - 1;
 
-      // Tanda Tangan Kepala Sekolah & Guru Kelas
       aoa.push([]);
       const tempatTtd = datum?.tempat_rapor || sekolah?.kelurahan || 'Ujungalang';
       const tglTtd = datum?.tanggal_rapor || '';
@@ -4719,7 +4614,6 @@
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
 
-      // Terapkan Styling Cell (Border tipis hitam, Header abu-abu #D9D9D9, Font Arial/Calibri tajam)
       const thinBorder = {
         top: { style: 'thin', color: { rgb: '000000' } },
         bottom: { style: 'thin', color: { rgb: '000000' } },
@@ -4736,31 +4630,24 @@
           const cellRef = XLSX.utils.encode_cell({ r: R, c: C });
           if (!ws[cellRef]) ws[cellRef] = { t: 's', v: '' };
 
-          // Judul Kop (Baris 0 - 2)
           if (R <= 2) {
             ws[cellRef].s = {
               font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '000000' } },
               alignment: { horizontal: 'center', vertical: 'center' }
             };
-          }
-          // Baris KELAS (Baris 3)
-          else if (R === 3) {
+          } else if (R === 3) {
             ws[cellRef].s = {
               font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '000000' } },
               alignment: { horizontal: 'left', vertical: 'center' }
             };
-          }
-          // Header Tabel (Baris 4 - 6)
-          else if (R >= 4 && R <= 6) {
+          } else if (R >= 4 && R <= 6) {
             ws[cellRef].s = {
               font: { name: 'Calibri', sz: R === 6 ? 9 : 10, bold: true, color: { rgb: '000000' } },
               fill: headerFill,
               border: thinBorder,
               alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
             };
-          }
-          // Isi Tabel & Ringkasan (Baris 7 s.d. lastTableRowIdx)
-          else if (R >= 7 && R <= lastTableRowIdx) {
+          } else if (R >= 7 && R <= lastTableRowIdx) {
             const isSummaryRow = R >= lastTableRowIdx - 3;
             const isBoldCell = isSummaryRow || C === jmlCol || C === rataCol || C === rankCol;
             const isNamaCol = C === 2;
@@ -4772,9 +4659,7 @@
                 vertical: 'center'
               }
             };
-          }
-          // Bagian Tanda Tangan Bawah
-          else {
+          } else {
             const isNamaPejabat = R === aoa.length - 2;
             ws[cellRef].s = {
               font: { name: 'Calibri', sz: 10, bold: isNamaPejabat, color: { rgb: '000000' } },
@@ -4784,7 +4669,6 @@
         }
       }
 
-      // Tinggi Baris agar proporsional & lega
       ws['!rows'] = aoa.map((_, idx) => {
         if (idx <= 2) return { hpt: 18 };
         if (idx === 3) return { hpt: 17 };
@@ -4793,33 +4677,30 @@
         return { hpt: 17 };
       });
 
-      // Merge cells untuk Kop dan Header Bertingkat
       ws['!merges'] = [
         { s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } },
         { s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } },
         { s: { r: 2, c: 0 }, e: { r: 2, c: totalCols - 1 } },
-        { s: { r: 4, c: 0 }, e: { r: 4, c: 1 } }, // Nomor
-        { s: { r: 4, c: 2 }, e: { r: 6, c: 2 } }, // Nama siswa
-        { s: { r: 4, c: 3 }, e: { r: 4, c: 3 + activeMapels.length - 1 } }, // Nilai Mata Pelajaran
-        { s: { r: 5, c: 0 }, e: { r: 6, c: 0 } }, // Ur
-        { s: { r: 5, c: 1 }, e: { r: 6, c: 1 } }, // Induk
-        { s: { r: 4, c: jmlCol }, e: { r: 6, c: jmlCol } }, // JML
-        { s: { r: 4, c: rataCol }, e: { r: 6, c: rataCol } }, // Rata2
-        { s: { r: 4, c: rankCol }, e: { r: 6, c: rankCol } } // RANK
+        { s: { r: 4, c: 0 }, e: { r: 4, c: 1 } },
+        { s: { r: 4, c: 2 }, e: { r: 6, c: 2 } },
+        { s: { r: 4, c: 3 }, e: { r: 4, c: 3 + activeMapels.length - 1 } },
+        { s: { r: 5, c: 0 }, e: { r: 6, c: 0 } },
+        { s: { r: 5, c: 1 }, e: { r: 6, c: 1 } },
+        { s: { r: 4, c: jmlCol }, e: { r: 6, c: jmlCol } },
+        { s: { r: 4, c: rataCol }, e: { r: 6, c: rataCol } },
+        { s: { r: 4, c: rankCol }, e: { r: 6, c: rankCol } }
       ];
 
-      // Pengaturan Lebar Kolom Presisi: Nama = 23.67, Mapel = 4, JML/Rata2/RANK = 4.67
       ws['!cols'] = [
-        { wch: 3.5 },   // Ur
-        { wch: 6.5 },   // Induk
-        { wch: 23.67 }, // Nama siswa
+        { wch: 3.5 },
+        { wch: 6.5 },
+        { wch: 23.67 },
         ...activeMapels.map(() => ({ wch: 4 })),
-        { wch: 4.67 },  // JML
-        { wch: 4.67 },  // Rata2
-        { wch: 4.67 }   // RANK
+        { wch: 4.67 },
+        { wch: 4.67 },
+        { wch: 4.67 }
       ];
 
-      // Page setup A4 siap cetak di Excel
       ws['!pageSetup'] = { paperSize: 9, orientation: 'portrait', fitToWidth: 1, fitToHeight: 1 };
 
       const wb = XLSX.utils.book_new();
@@ -5014,7 +4895,7 @@
             </table>
           </div>
 
-          <!-- Area Pratinjau Langsung di Layar (Agar selalu terlihat jelas sebelum maupun saat Print) -->
+          <!-- Area Pratinjau Langsung di Layar -->
           <div id="rapor-preview-wrapper" class="hidden space-y-3">
             <div class="bg-slate-800 text-white rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-md">
               <div class="flex items-center gap-2 text-xs font-bold">
@@ -5058,7 +4939,6 @@
           const pages = Array.from(sourceEl.querySelectorAll('.print-page'));
           if (pages.length === 0) return;
 
-          // Render tiap halaman pratinjau persis seperti tampilan di layar ke PDF tanpa halaman kosong
           let worker = html2pdf().set({
             margin: [0, 0, 0, 0],
             filename: safeName,
@@ -5066,10 +4946,11 @@
             html2canvas: {
               scale: 2,
               useCORS: true,
-              scrollX: 0,
-              scrollY: 0,
+              allowTaint: true,
+              letterRendering: true,
               backgroundColor: '#ffffff',
-              logging: false
+              scrollX: 0,
+              scrollY: 0
             },
             jsPDF: {
               unit: 'mm',
@@ -5099,7 +4980,6 @@
               clone.style.padding = '9mm 11mm';
               clone.style.overflow = 'hidden';
             }
-            // Pastikan semua garis tabel tajam dan tipis seperti di layar
             clone.querySelectorAll('table').forEach(tbl => {
               tbl.style.borderCollapse = 'collapse';
             });
@@ -5139,7 +5019,6 @@
       const printArea = document.getElementById('print-area');
       printArea.innerHTML = htmlContent;
 
-      // Tampilkan juga di layar (Pratinjau interaktif) agar tidak pernah kosong meskipun browser/iframe memblokir window.print()
       const previewWrap = document.getElementById('rapor-preview-wrapper');
       const previewCanvas = document.getElementById('rapor-preview-canvas');
       const previewTitle = document.getElementById('rapor-preview-title');
@@ -5152,7 +5031,6 @@
         previewWrap.classList.remove('hidden');
         previewWrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else {
-        // Jika dipanggil dari halaman lain (seperti Leger / Piagam), tampilkan modal pratinjau langsung
         let modal = document.getElementById('global-print-preview-modal');
         if (!modal) {
           modal = document.createElement('div');
@@ -5185,7 +5063,7 @@
       }
     }
 
-    // 1. Cetak Halaman Identitas (DES RAPORT) - Format Resmi IDENTITAS PESERTA DIDIK
+    // 1. Cetak Halaman Identitas (DES RAPORT)
     function formatTanggalIndo(tglStr) {
       if (!tglStr) return '';
       const bulanIndo = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -5356,7 +5234,6 @@
             </tr>
           </table>
 
-          <!-- Bagian Bawah: Kotak Foto 3x4 & Tanda Tangan Kepala Sekolah -->
           <div style="margin-top:auto; padding-top:24px; display:flex; align-items:flex-end; justify-content:flex-end; gap:55px;">
             <div style="width:30mm; height:40mm; border:1.5px solid #000; display:flex; align-items:center; justify-content:center; font-size:11pt; text-align:center; box-sizing:border-box;">
               Foto 3 x 4
@@ -5374,7 +5251,7 @@
       triggerPrintHTML(html, `Identitas Peserta Didik - ${s.nama}`);
     }
 
-    // 2. Bangun HTML Halaman Rapor Utama (RAPORT) - Format Resmi 2 Halaman Sesuai Standar SD
+    // 2. Bangun HTML Halaman Rapor Utama (RAPORT)
     async function buildRaporUtamaPageHTML(s, pid, sekolah, datum, period, cache, absensiAll, sehatAll, saranAll, pramukaAll, prestasiAll, kenaikanAll) {
       const splitCapaian = (descStr) => {
         const clean = (descStr || '').trim();
@@ -5653,7 +5530,9 @@
             </div>
             <div style="border:0.5pt solid #1e293b; padding:8px 12px; font-size:8.8pt; line-height:1.45; min-height:54px; margin-bottom:14px;">
               ${escapeHtml(sar)}
-            <!-- TANDA TANGAN (Orang Tua Kiri, Guru Kelas Kanan, Kepala Sekolah Hanya Semester Genap) -->
+            </div>
+
+            <!-- TANDA TANGAN -->
             <table style="width:100%; font-size:8.8pt; margin-top:4px;">
               <tr>
                 <td style="width:45%; text-align:center; vertical-align:top;">
@@ -5969,7 +5848,7 @@
       document.getElementById('admin-input-guru-nama').value = '';
       document.getElementById('admin-input-guru-kelas').value = 'IV (Empat)';
       document.getElementById('admin-input-guru-password').value = 'guru123';
-      document.getElementById('admin-guru-form-title').textContent = 'Tambah / Edit Guru Kelas Pengampu';
+      document.getElementById('admin-guru-form-title').textContent = 'Tambah Guru Kelas Pengampu';
       document.getElementById('btn-cancel-edit-guru').classList.add('hidden');
     }
 
@@ -5986,16 +5865,19 @@
     async function switchSemesterDirect(targetSem) {
       const periods = await DB.getAll('tahun_pelajaran');
       const current = periods.find(p => p.id === ACTIVE_PERIOD_ID) || periods[0];
-      const tahun = current?.tahun || '2025/2026';
-      const tahunSlug = tahun.replace(/[^0-9]/g, '_');
-      const targetId = `${tahunSlug}_${targetSem}`;
+      const tahun = '2026/2027';
+      const baseRefId = getBasePeriodId(current?.id || '2025_2026_2');
+      const tahunSlug = baseRefId.replace(/_[12]$/, '');
+      const targetBaseId = `${tahunSlug}_${targetSem}`;
+      const targetId = buildScopedPeriodId(targetBaseId, ACTIVE_CLASS_KEY);
 
-      let targetPeriod = periods.find(p => p.id === targetId || p.semester === targetSem);
+      let targetPeriod = periods.find(p => p.id === targetId);
       if (!targetPeriod) {
         targetPeriod = {
           id: targetId,
           tahun,
           semester: targetSem,
+          kelas_key: ACTIVE_CLASS_KEY,
           label: `${tahun} - Semester ${targetSem} (${targetSem === '2' ? 'Genap' : 'Ganjil'})`,
           is_aktif: true
         };
@@ -6097,7 +5979,6 @@
       }
     }
 
-    // Ekspos ke global window agar onclick/onchange HTML selalu menemukannya
     window.switchLoginMode = switchLoginMode;
     window.openAdminPage = openAdminPage;
     window.exitAdminPage = exitAdminPage;
@@ -6143,13 +6024,16 @@
             return;
           }
           if (guru) {
+            const classKey = getClassKeyFromLabel(guru.kelas);
+            await ensureDefaultPeriod(classKey, guru.nama, guru.kelas);
+
             const periods = await DB.getAll('tahun_pelajaran');
             const kelasUpper = String(guru.kelas || '').toUpperCase();
             let fase = 'B';
             if (/\bI\b|\b1\b|SATU|\bII\b|\b2\b|DUA/.test(kelasUpper) && !/\bIII\b|\bIV\b|\bV\b|\bVI\b/.test(kelasUpper)) fase = 'A';
             else if (/\bV\b|\b5\b|LIMA|\bVI\b|\b6\b|ENAM/.test(kelasUpper) && !/\bIV\b/.test(kelasUpper)) fase = 'C';
 
-            for (const p of periods) {
+            for (const p of periods.filter(x => x.id.endsWith(`_${classKey}`) || (classKey === 'K1' && !/_K[1-6]$/.test(x.id)))) {
               const sObj = await DB.get('sekolah', `SEK_${p.id}`) || { id: `SEK_${p.id}`, tahun_id: p.id, nama_sekolah: schoolName };
               sObj.guru_nama = guru.nama;
               sObj.kelas = guru.kelas;
