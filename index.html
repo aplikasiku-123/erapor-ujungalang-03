@@ -5450,7 +5450,7 @@
       const keputusanTeks = ken.status === 'TINGGAL' ? kelasInfo.teksTinggal : kelasInfo.teksNaik;
 
       const ekskulItems = [
-        { nama: 'Pramuka', ket: prmAvg !== null ? `${prmRes.predikat.split(' ')[0]} - ${prmRes.ket}` : '' },
+        { nama: 'Pramuka', ket: prmAvg !== null ? prmRes.ket : '' },
         ...pres.map(pr => ({ nama: `${pr.jenis} (${pr.peringkat})`, ket: `Tingkat ${pr.tingkat} - ${pr.keterangan}` }))
       ];
       while (ekskulItems.length < 4) {
