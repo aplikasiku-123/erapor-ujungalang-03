@@ -2380,7 +2380,9 @@
                     const avgForm = CalcEngine.avg(tps.map(tp => fRec[tp.id]));
                     const avgAslm = aslmSingleVal !== '' && aslmSingleVal !== null && !isNaN(Number(aslmSingleVal)) ? Number(aslmSingleVal) : null;
                     const finalScore = CalcEngine.computeFinalScore(avgForm, avgAslm, aRec, datum);
-                    const autoDesc = rRec.deskripsi !== undefined ? rRec.deskripsi : CalcEngine.generateAutoDescription(s.nama, tps, fRec, kktp);
+                    const namaPanggilan = toProperName(s.panggilan || (s.nama || '').split(' ')[0]);
+                    const rawDesc = rRec.deskripsi !== undefined ? rRec.deskripsi : CalcEngine.generateAutoDescription(namaPanggilan, tps, fRec, kktp);
+                    const autoDesc = rawDesc ? rawDesc.replace(new RegExp(`Ananda\\s+${(s.nama || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi'), `Ananda ${namaPanggilan}`) : '';
 
                     return `
                       <tr class="hover:bg-blue-50/30" data-siswa-row="${s.id}">
@@ -2477,7 +2479,8 @@
 
       let desc = existingRap.deskripsi;
       if (!existingRap.manual_desc) {
-        desc = CalcEngine.generateAutoDescription(siswa?.nama || '', tps, fRec, kktp);
+        const namaPanggilan = toProperName(siswa?.panggilan || (siswa?.nama || '').split(' ')[0] || '');
+        desc = CalcEngine.generateAutoDescription(namaPanggilan, tps, fRec, kktp);
       }
 
       await DB.put('nilai_rapor', {
@@ -2854,7 +2857,9 @@
         : CalcEngine.avg(lms.map(lm => lRec[lm.id]));
       const finalScore = CalcEngine.computeFinalScore(avgForm, avgAslm, aRec, datum);
       const kktp = datum?.kktp?.[mapelKode] ?? 70;
-      const desc = rRec.deskripsi !== undefined ? rRec.deskripsi : CalcEngine.generateAutoDescription(siswa.nama, tps, fRec, kktp);
+      const namaPanggilan = toProperName(siswa.panggilan || (siswa.nama || '').split(' ')[0]);
+      const rawDesc = rRec.deskripsi !== undefined ? rRec.deskripsi : CalcEngine.generateAutoDescription(namaPanggilan, tps, fRec, kktp);
+      const desc = rawDesc ? rawDesc.replace(new RegExp(`Ananda\\s+${(siswa.nama || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'gi'), `Ananda ${namaPanggilan}`) : '';
 
       return { targetKode, avgForm, avgAslm, asas: aRec, finalScore, desc };
     }
@@ -3404,10 +3409,6 @@
         e.preventDefault();
         const fd = new FormData(e.target);
         const selectedSubs = fd.getAll('subelemen');
-        if (selectedSubs.length === 0) {
-          showToast('Pilih minimal 1 subelemen P5!', 'error');
-          return;
-        }
         await DB.put('proyek_p5', {
           id: proyekId,
           tahun_id: pid,
