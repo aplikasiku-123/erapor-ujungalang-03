@@ -681,18 +681,14 @@
         return new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readonly');
           const store = tx.objectStore(storeName);
-          if (tahunId && store.indexNames.contains('tahun_id')) {
-            const idx = store.index('tahun_id');
-            const req = idx.getAll(IDBKeyRange.only(tahunId));
-            req.onsuccess = () => resolve(req.result || []);
-            req.onerror = () => reject(req.error);
-          } else {
-            const req = store.getAll();
-            req.onsuccess = () => resolve(req.result || []);
-            req.onerror = () => reject(req.error);
-          }
+          const req = tahunId && store.indexNames.contains('tahun_id')
+            ? store.index('tahun_id').getAll(tahunId)
+            : store.getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
         });
       },
+
       async get(storeName, id) {
         return new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readonly');
@@ -701,41 +697,39 @@
           req.onerror = () => reject(req.error);
         });
       },
-      localPut(storeName, data) {
+
+      async localPut(storeName, data) {
         return new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readwrite');
           const req = tx.objectStore(storeName).put(data);
-          req.onsuccess = () => resolve(req.result);
+          req.onsuccess = () => resolve(data);
           req.onerror = () => reject(req.error);
         });
       },
+
       async put(storeName, data) {
         const res = await this.localPut(storeName, data);
         if (window.CloudSync?.enabled) {
-          window.CloudSync.pushDoc(SCHOOL_TENANT_ID, storeName, data).catch(() => {});
+          window.CloudSync.pushDoc(SCHOOL_TENANT_ID, storeName, data).catch(e => console.warn('Cloud push err:', e));
         }
         return res;
       },
-      async delete(storeName, id) {
+
+      async localDelete(storeName, id) {
         return new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readwrite');
           const req = tx.objectStore(storeName).delete(id);
-          req.onsuccess = () => {
-            if (window.CloudSync?.enabled) {
-              window.CloudSync.removeDoc(SCHOOL_TENANT_ID, storeName, id).catch(() => {});
-            }
-            resolve();
-          };
+          req.onsuccess = () => resolve(true);
           req.onerror = () => reject(req.error);
         });
       },
-      async clearStore(storeName) {
-        return new Promise((resolve, reject) => {
-          const tx = db.transaction(storeName, 'readwrite');
-          const req = tx.objectStore(storeName).clear();
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
-        });
+
+      async delete(storeName, id) {
+        const res = await this.localDelete(storeName, id);
+        if (window.CloudSync?.enabled) {
+          window.CloudSync.removeDoc(SCHOOL_TENANT_ID, storeName, id).catch(e => console.warn('Cloud del err:', e));
+        }
+        return res;
       }
     };
 
@@ -835,12 +829,63 @@
         return rankMap;
       },
 
-      getPramukaPredikat(skorRata) {
+      getPramukaPredikat(skorRata, detailObj = {}) {
         if (skorRata === null) return { predikat: '-', ket: '-' };
-        if (skorRata >= 90) return { predikat: 'A (Sangat Baik)', ket: 'Sangat aktif, disiplin, dan menunjukkan jiwa kepemimpinan serta gotong royong yang sangat baik dalam kegiatan kepramukaan.' };
-        if (skorRata >= 80) return { predikat: 'B (Baik)', ket: 'Aktif mengikuti latihan rutin kepramukaan serta mampu bekerja sama dan menerapkan Dasa Darma dengan baik.' };
-        if (skorRata >= 70) return { predikat: 'C (Cukup)', ket: 'Cukup aktif mengikuti kegiatan kepramukaan dan perlu meningkatkan kedisiplinan dalam latihan.' };
-        return { predikat: 'D (Kurang)', ket: 'Perlu motivasi dan pendampingan untuk aktif mengikuti kegiatan ekstrakurikuler Pramuka.' };
+        const n = Number(skorRata);
+        const s = detailObj.spiritual !== null && detailObj.spiritual !== undefined && detailObj.spiritual !== '' ? Number(detailObj.spiritual) : n;
+        const so = detailObj.sosial !== null && detailObj.sosial !== undefined && detailObj.sosial !== '' ? Number(detailObj.sosial) : n;
+        const k = detailObj.keterampilan !== null && detailObj.keterampilan !== undefined && detailObj.keterampilan !== '' ? Number(detailObj.keterampilan) : n;
+        const peran = detailObj.keanggotaan || 'Anggota Aktif';
+
+        let predikat = 'D (Kurang)';
+        if (n <= 5) {
+          if (n >= 4.5) predikat = 'A (Sangat Baik)';
+          else if (n >= 3.5) predikat = 'B (Baik)';
+          else if (n >= 2.5) predikat = 'C (Cukup)';
+        } else {
+          if (n >= 90) predikat = 'A (Sangat Baik)';
+          else if (n >= 80) predikat = 'B (Baik)';
+          else if (n >= 70) predikat = 'C (Cukup)';
+        }
+
+        const aspects = [
+          { key: 'spiritual', val: s, kuat: 'ketaatan beribadah, kejujuran, dan pengamalan nilai-nilai Trisatya serta Dasa Darma', kurang: 'kedisiplinan sikap spiritual dan ketertiban beribadah' },
+          { key: 'sosial', val: so, kuat: 'kerja sama dalam regu, kepedulian terhadap sesama, dan tanggung jawab sosial', kurang: 'kerja sama dan kekompakan dalam kegiatan beregu' },
+          { key: 'keterampilan', val: k, kuat: 'penguasaan keterampilan baris-berbaris, tali-temali, dan kecakapan teknik kepramukaan', kurang: 'keterampilan praktis dan teknik kepramukaan' }
+        ];
+        const sorted = [...aspects].sort((a, b) => b.val - a.val);
+        const top = sorted[0];
+        const low = sorted[sorted.length - 1];
+        const allEqual = Math.abs(top.val - low.val) < 0.01;
+
+        const peranFrasa = peran === 'Anggota Aktif'
+          ? 'Sebagai anggota aktif Pramuka, peserta didik'
+          : `Dalam perannya sebagai ${peran}, peserta didik`;
+
+        let ket = '';
+        if (predikat.startsWith('A')) {
+          if (allEqual) {
+            ket = `${peranFrasa} menunjukkan capaian yang sangat baik dan seimbang dalam ketaatan beribadah, kerja sama regu, serta keterampilan teknik kepramukaan.`;
+          } else {
+            ket = `${peranFrasa} tampil sangat aktif dan disiplin, terutama menonjol dalam ${top.kuat}, serta konsisten menerapkan nilai Dasa Darma.`;
+          }
+        } else if (predikat.startsWith('B')) {
+          if (allEqual) {
+            ket = `${peranFrasa} mengikuti latihan rutin kepramukaan dengan baik serta mampu menjaga sikap disiplin, kerja sama, dan keterampilan dasar kepramukaan.`;
+          } else {
+            ket = `${peranFrasa} aktif mengikuti kegiatan latihan dengan baik, khususnya menunjukkan kemampuan yang menonjol pada ${top.kuat}, namun masih perlu penguatan pada ${low.kurang}.`;
+          }
+        } else if (predikat.startsWith('C')) {
+          if (allEqual) {
+            ket = `${peranFrasa} cukup aktif mengikuti kegiatan kepramukaan dan perlu meningkatkan konsistensi kehadiran serta latihan bersama regu.`;
+          } else {
+            ket = `${peranFrasa} cukup baik dalam ${top.kuat}, namun masih memerlukan bimbingan dan latihan lebih lanjut pada ${low.kurang}.`;
+          }
+        } else {
+          ket = `${peranFrasa} perlu motivasi, pendampingan, dan keaktifan mengikuti latihan rutin kepramukaan terutama dalam ${low.kurang}.`;
+        }
+
+        return { predikat, ket };
       }
     };
 
@@ -3844,12 +3889,20 @@
       const pid = ACTIVE_PERIOD_ID;
       const siswa = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
       const prmAll = await DB.getAll('pramuka', pid);
+      const KEANGGOTAAN_OPTS = [
+        'Anggota Aktif',
+        'Pemimpin Regu (Pinru)',
+        'Wakil Pemimpin Regu (Wapinru)',
+        'Pemimpin Barung (Pinrung)',
+        'Wakil Pemimpin Barung (Wapinrung)',
+        'Pratama'
+      ];
 
       container.innerHTML = `
         <div class="space-y-4">
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
             <h2 class="text-base font-bold text-slate-800">Penilaian Ekstrakurikuler Wajib Pramuka (Sheet: pramuka)</h2>
-            <p class="text-xs text-slate-500">Input skor 0-100 pada aspek Spiritual, Sosial, dan Keterampilan Kepramukaan. Predikat dan deskripsi rapor terhitung otomatis.</p>
+            <p class="text-xs text-slate-500">Pilih peran keanggotaan dan input skor rentang 0 - 5 pada aspek Spiritual, Sosial, dan Keterampilan Kepramukaan. Predikat dan narasi deskripsi otomatis menyesuaikan kombinasi skor tiap aspek.</p>
           </div>
           <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
             <table class="w-full text-xs">
@@ -3857,27 +3910,34 @@
                 <tr>
                   <th class="px-3 py-3 text-center w-10">No</th>
                   <th class="px-3 py-3 text-left min-w-[170px]">Nama Siswa</th>
-                  <th class="px-3 py-3 text-center w-24">Spiritual</th>
-                  <th class="px-3 py-3 text-center w-24">Sosial</th>
-                  <th class="px-3 py-3 text-center w-24">Keterampilan</th>
+                  <th class="px-3 py-3 text-left min-w-[175px]">Keanggotaan</th>
+                  <th class="px-3 py-3 text-center w-24">Spiritual (0-5)</th>
+                  <th class="px-3 py-3 text-center w-24">Sosial (0-5)</th>
+                  <th class="px-3 py-3 text-center w-24">Keterampilan (0-5)</th>
                   <th class="px-3 py-3 text-center w-28 bg-amber-900">Predikat</th>
-                  <th class="px-3 py-3 text-left min-w-[260px]">Keterangan Rapor</th>
+                  <th class="px-3 py-3 text-left min-w-[280px]">Keterangan Rapor</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
                 ${siswa.map((s, idx) => {
                   const p = prmAll.find(x => x.siswa_id === s.id) || {};
+                  const keanggotaanVal = p.keanggotaan || 'Anggota Aktif';
                   const avg = CalcEngine.avg([p.spiritual, p.sosial, p.keterampilan]);
-                  const res = CalcEngine.getPramukaPredikat(avg);
+                  const res = CalcEngine.getPramukaPredikat(avg, p);
                   return `
                     <tr>
                       <td class="px-3 py-2 text-center text-slate-500">${idx + 1}</td>
                       <td class="px-3 py-2 font-bold text-slate-800">${escapeHtml(s.nama)}</td>
-                      <td class="p-1.5"><input type="number" min="0" max="100" value="${p.spiritual ?? ''}" onchange="savePramuka('${s.id}', 'spiritual', this.value)" class="cell-input border-slate-200" /></td>
-                      <td class="p-1.5"><input type="number" min="0" max="100" value="${p.sosial ?? ''}" onchange="savePramuka('${s.id}', 'sosial', this.value)" class="cell-input border-slate-200" /></td>
-                      <td class="p-1.5"><input type="number" min="0" max="100" value="${p.keterampilan ?? ''}" onchange="savePramuka('${s.id}', 'keterampilan', this.value)" class="cell-input border-slate-200" /></td>
+                      <td class="p-1.5">
+                        <select onchange="savePramuka('${s.id}', 'keanggotaan', this.value)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700">
+                          ${KEANGGOTAAN_OPTS.map(opt => `<option value="${escapeHtml(opt)}" ${keanggotaanVal === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`).join('')}
+                        </select>
+                      </td>
+                      <td class="p-1.5"><input type="number" min="0" max="5" step="1" value="${p.spiritual ?? ''}" onchange="savePramuka('${s.id}', 'spiritual', this.value)" class="cell-input border-slate-200" /></td>
+                      <td class="p-1.5"><input type="number" min="0" max="5" step="1" value="${p.sosial ?? ''}" onchange="savePramuka('${s.id}', 'sosial', this.value)" class="cell-input border-slate-200" /></td>
+                      <td class="p-1.5"><input type="number" min="0" max="5" step="1" value="${p.keterampilan ?? ''}" onchange="savePramuka('${s.id}', 'keterampilan', this.value)" class="cell-input border-slate-200" /></td>
                       <td id="prm-pred-${s.id}" class="px-3 py-2 text-center font-bold text-amber-800 bg-amber-50/50">${res.predikat}</td>
-                      <td id="prm-ket-${s.id}" class="px-3 py-2 text-slate-600 text-[11px]">${res.ket}</td>
+                      <td id="prm-ket-${s.id}" class="px-3 py-2 text-slate-600 text-[11px] leading-snug">${res.ket}</td>
                     </tr>
                   `;
                 }).join('')}
@@ -3891,11 +3951,15 @@
     async function savePramuka(siswaId, field, val) {
       const pid = ACTIVE_PERIOD_ID;
       const id = `PRM_${pid}_${siswaId}`;
-      const existing = await DB.get('pramuka', id) || { id, tahun_id: pid, siswa_id: siswaId };
-      existing[field] = val === '' ? null : Number(val);
+      const existing = await DB.get('pramuka', id) || { id, tahun_id: pid, siswa_id: siswaId, keanggotaan: 'Anggota Aktif' };
+      if (field === 'keanggotaan') {
+        existing.keanggotaan = val || 'Anggota Aktif';
+      } else {
+        existing[field] = val === '' ? null : Math.max(0, Math.min(5, Number(val)));
+      }
       await DB.put('pramuka', existing);
       const avg = CalcEngine.avg([existing.spiritual, existing.sosial, existing.keterampilan]);
-      const res = CalcEngine.getPramukaPredikat(avg);
+      const res = CalcEngine.getPramukaPredikat(avg, existing);
       document.getElementById(`prm-pred-${siswaId}`).textContent = res.predikat;
       document.getElementById(`prm-ket-${siswaId}`).textContent = res.ket;
     }
@@ -4248,7 +4312,7 @@
         <div class="print-page" style="padding:0; margin:0; box-sizing:border-box; width:297mm; height:210mm; position:relative; overflow:hidden; background:#ffffff;">
           <img src="${customBg}" alt="Template Piagam" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain; z-index:1; pointer-events:none;" />
 
-          <div style="position:relative; z-index:2; width:100%; height:100%; box-sizing:border-box; padding:71mm 22mm 18mm 22mm; text-align:center; font-family:'Times New Roman', Georgia, serif; color:#0f172a; display:flex; flex-direction:column; justify-content:space-between;">
+          <div style="position:relative; z-index:2; width:100%; height:100%; box-sizing:border-box; padding:69mm 22mm 28mm 22mm; text-align:center; font-family:'Times New Roman', Georgia, serif; color:#0f172a; display:flex; flex-direction:column; justify-content:space-between;">
             <div>
               <div style="font-family:Arial, Helvetica, sans-serif; font-size:28pt; font-weight:900; color:#d97706; letter-spacing:0.8px; line-height:1.15; margin-bottom:5px;">
                 ${escapeHtml((s.nama || '').toUpperCase())}
@@ -4273,18 +4337,18 @@
               </div>
             </div>
 
-            <table style="width:84%; margin:0 auto; font-family:Arial, Helvetica, sans-serif; font-size:12.5pt; line-height:1.35; color:#0f172a;">
+            <table style="width:84%; margin:4px auto 0 auto; font-family:Arial, Helvetica, sans-serif; font-size:12.5pt; line-height:1.35; color:#0f172a;">
               <tr>
                 <td style="width:45%; text-align:center; vertical-align:top;">
                   Mengetahui<br>
-                  Kepala Sekolah<br><br><br>
+                  Kepala Sekolah<br><br><br><br>
                   <b>${escapeHtml(sekolah?.kepsek_nama || '')}</b><br>
                   NIP. ${escapeHtml(sekolah?.kepsek_nip || '-')}
                 </td>
                 <td style="width:10%;"></td>
                 <td style="width:45%; text-align:center; vertical-align:top;">
                   <br>
-                  Wali Kelas<br><br><br>
+                  Wali Kelas<br><br><br><br>
                   <b>${escapeHtml(sekolah?.guru_nama || '')}</b><br>
                   NIP. ${escapeHtml(sekolah?.guru_nip || '-')}
                 </td>
@@ -5379,14 +5443,14 @@
       const sar = saranAll.find(x => x.siswa_id === s.id)?.catatan || '';
       const prm = pramukaAll.find(p => p.siswa_id === s.id);
       const prmAvg = prm ? CalcEngine.avg([prm.spiritual, prm.sosial, prm.keterampilan]) : null;
-      const prmRes = CalcEngine.getPramukaPredikat(prmAvg);
+      const prmRes = CalcEngine.getPramukaPredikat(prmAvg, prm || {});
       const pres = prestasiAll.filter(p => p.siswa_id === s.id);
       const ken = kenaikanAll.find(k => k.siswa_id === s.id) || { status: 'NAIK' };
       const kelasInfo = resolveKenaikanInfo(sekolah.kelas || 'IV (Empat)');
       const keputusanTeks = ken.status === 'TINGGAL' ? kelasInfo.teksTinggal : kelasInfo.teksNaik;
 
       const ekskulItems = [
-        { nama: 'Pramuka', ket: prmAvg !== null ? `${prmRes.predikat.split(' ')[0]} Sebagai Anggota Aktif, ${prmRes.ket}` : '' },
+        { nama: 'Pramuka', ket: prmAvg !== null ? `${prmRes.predikat.split(' ')[0]} - ${prmRes.ket}` : '' },
         ...pres.map(pr => ({ nama: `${pr.jenis} (${pr.peringkat})`, ket: `Tingkat ${pr.tingkat} - ${pr.keterangan}` }))
       ];
       while (ekskulItems.length < 4) {
