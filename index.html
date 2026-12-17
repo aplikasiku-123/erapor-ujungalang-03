@@ -1478,6 +1478,7 @@
 
     async function renderSiswa(container) {
       const pid = ACTIVE_PERIOD_ID;
+      await syncSiswaAcrossSemesters(pid);
       const list = sortSiswaByAbjad(await DB.getAll('peserta_didik', pid));
 
       container.innerHTML = `
@@ -1703,9 +1704,88 @@
           wali_alamat: fd.get('wali_alamat')
         };
         await DB.put('peserta_didik', obj);
-        showToast('Data peserta didik berhasil disimpan!');
+        await syncSiswaSingleToOtherSemester(obj);
+        showToast('Data peserta didik berhasil disimpan & tersinkron ke Semester 1/2!');
         await renderSiswa(container);
       };
+    }
+
+    function getCounterpartSemesterPeriodId(pid) {
+      const base = getBasePeriodId(pid);
+      const classKey = (/_K([1-6])$/.exec(pid) || [])[1] ? `K${(/_K([1-6])$/.exec(pid) || [])[1]}` : 'K1';
+      let otherBase = base;
+      if (/_1$/.test(base)) otherBase = base.replace(/_1$/, '_2');
+      else if (/_2$/.test(base)) otherBase = base.replace(/_2$/, '_1');
+      else return null;
+      return buildScopedPeriodId(otherBase, classKey);
+    }
+
+    async function ensureCounterpartPeriodExists(otherPid) {
+      if (!otherPid) return false;
+      const existing = await DB.get('tahun_pelajaran', otherPid);
+      if (existing) return true;
+      const otherBase = getBasePeriodId(otherPid);
+      const semMatch = /_([12])$/.exec(otherBase);
+      const sem = semMatch ? semMatch[1] : '2';
+      const classMatch = /_K([1-6])$/.exec(otherPid);
+      const classKey = classMatch ? `K${classMatch[1]}` : 'K1';
+      await DB.put('tahun_pelajaran', {
+        id: otherPid,
+        tahun: '2026/2027',
+        semester: sem,
+        kelas_key: classKey,
+        label: `2026/2027 - Semester ${sem} (${sem === '2' ? 'Genap' : 'Ganjil'})`,
+        is_aktif: false
+      });
+      return true;
+    }
+
+    async function syncSiswaSingleToOtherSemester(siswaObj) {
+      if (!siswaObj || !siswaObj.tahun_id) return;
+      const otherPid = getCounterpartSemesterPeriodId(siswaObj.tahun_id);
+      if (!otherPid || otherPid === siswaObj.tahun_id) return;
+      await ensureCounterpartPeriodExists(otherPid);
+
+      const otherList = await DB.getAll('peserta_didik', otherPid);
+      const nis = String(siswaObj.nis || '').trim();
+      const nama = String(siswaObj.nama || '').trim().toUpperCase();
+      const matched = otherList.find(s =>
+        (nis && String(s.nis || '').trim() === nis) ||
+        (nama && String(s.nama || '').trim().toUpperCase() === nama)
+      );
+
+      const targetId = matched ? matched.id : `${siswaObj.id}_S${/_2(_K[1-6])?$/.test(otherPid) ? '2' : '1'}`;
+      await DB.put('peserta_didik', {
+        ...siswaObj,
+        id: targetId,
+        tahun_id: otherPid
+      });
+    }
+
+    async function syncSiswaAcrossSemesters(pid) {
+      const otherPid = getCounterpartSemesterPeriodId(pid);
+      if (!otherPid || otherPid === pid) return;
+      const curList = await DB.getAll('peserta_didik', pid);
+      const otherList = await DB.getAll('peserta_didik', otherPid);
+
+      if (curList.length === 0 && otherList.length > 0) {
+        for (const s of otherList) {
+          await DB.put('peserta_didik', {
+            ...s,
+            id: `${s.id}_S${/_2(_K[1-6])?$/.test(pid) ? '2' : '1'}`,
+            tahun_id: pid
+          });
+        }
+      } else if (curList.length > 0 && otherList.length === 0) {
+        await ensureCounterpartPeriodExists(otherPid);
+        for (const s of curList) {
+          await DB.put('peserta_didik', {
+            ...s,
+            id: `${s.id}_S${/_2(_K[1-6])?$/.test(otherPid) ? '2' : '1'}`,
+            tahun_id: otherPid
+          });
+        }
+      }
     }
 
     function openSiswaForm() {
@@ -1733,7 +1813,21 @@
     async function deleteSiswa(id, nama) {
       const ok = await customConfirm('Hapus Peserta Didik?', `Yakin ingin menghapus data siswa "${nama}"?`);
       if (!ok) return;
+      const target = await DB.get('peserta_didik', id);
       await DB.delete('peserta_didik', id);
+      if (target && target.tahun_id) {
+        const otherPid = getCounterpartSemesterPeriodId(target.tahun_id);
+        if (otherPid && otherPid !== target.tahun_id) {
+          const otherList = await DB.getAll('peserta_didik', otherPid);
+          const nis = String(target.nis || '').trim();
+          const nm = String(target.nama || '').trim().toUpperCase();
+          const matched = otherList.find(s =>
+            (nis && String(s.nis || '').trim() === nis) ||
+            (nm && String(s.nama || '').trim().toUpperCase() === nm)
+          );
+          if (matched) await DB.delete('peserta_didik', matched.id);
+        }
+      }
       showToast('Siswa dihapus.');
       navigate('siswa');
     }
@@ -1842,7 +1936,7 @@
           const rawTglLahir = r['Tanggal Lahir (YYYY-MM-DD)'] ?? r['Tanggal Lahir'] ?? '';
           const parsedTglLahir = normalizeExcelDate(rawTglLahir);
 
-          await DB.put('peserta_didik', {
+          const siswaObj = {
             id,
             tahun_id: pid,
             nis,
@@ -1867,14 +1961,16 @@
             wali_nama: String(r['Nama Wali'] ?? '').trim(),
             wali_pekerjaan: String(r['Pekerjaan Wali'] ?? '').trim(),
             wali_alamat: String(r['Alamat Wali'] ?? '').trim()
-          });
+          };
+          await DB.put('peserta_didik', siswaObj);
+          await syncSiswaSingleToOtherSemester(siswaObj);
           importedCount++;
         }
 
         if (importedCount === 0) {
           showToast('Tidak ada baris siswa valid yang ditemukan (pastikan kolom Nama Lengkap terisi).', 'error');
         } else {
-          showToast(`Berhasil mengimpor ${importedCount} data peserta didik!`);
+          showToast(`Berhasil mengimpor ${importedCount} data peserta didik & tersinkron ke Semester 1/2!`);
           navigate('siswa');
         }
       } catch (err) {
@@ -5601,7 +5697,17 @@
                   <tr>
                     <td style="border:0.5pt solid #1e293b; padding:5px 8px; width:130px;">Sakit</td>
                     <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center; width:16px;">:</td>
-                    <td style="border:0.5pt solid #1e293b; padding:5px 8px; text-align:center;">${abs.sakit !== '' && abs.sakit !== null && abs.sakit !== undefined ? abs.sakit + ' ' : '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}hari</td>
+                    <td style="border:0.5pt solid #1e293b; padding:5px 8px; text-align:center;">${Number(abs.sakit) > 0 ? abs.sakit + ' hari' : '-'}</td>
+                  </tr>
+                  <tr>
+                    <td style="border:0.5pt solid #1e293b; padding:5px 8px;">Izin</td>
+                    <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center;">:</td>
+                    <td style="border:0.5pt solid #1e293b; padding:5px 8px; text-align:center;">${Number(abs.izin) > 0 ? abs.izin + ' hari' : '-'}</td>
+                  </tr>
+                  <tr>
+                    <td style="border:0.5pt solid #1e293b; padding:5px 8px;">Tanpa Keterangan</td>
+                    <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center;">:</td>
+                    <td style="border:0.5pt solid #1e293b; padding:5px 8px; text-align:center;">${Number(abs.alpha) > 0 ? abs.alpha + ' hari' : '-'}</td>
                   </tr>
                   <tr>
                     <td style="border:0.5pt solid #1e293b; padding:5px 8px;">Izin</td>
@@ -6004,6 +6110,7 @@
         await DB.put('tahun_pelajaran', p);
       }
       ACTIVE_PERIOD_ID = targetPeriod.id;
+      await syncSiswaAcrossSemesters(ACTIVE_PERIOD_ID);
       showToast(`Aktif: Semester ${targetSem === '2' ? '2 (Genap)' : '1 (Ganjil)'}`);
       await navigate(CURRENT_ROUTE);
     }
