@@ -1363,8 +1363,13 @@
         const updated = { ...data, id: `SEK_${pid}`, tahun_id: pid };
         fd.forEach((v, k) => updated[k] = v);
         await DB.put('sekolah', updated);
+        const otherPid = getCounterpartSemesterPeriodId(pid);
+        if (otherPid && otherPid !== pid) {
+          await ensureCounterpartPeriodExists(otherPid);
+          await DB.put('sekolah', { ...updated, id: `SEK_${otherPid}`, tahun_id: otherPid });
+        }
         await renderSidebarAndHeader();
-        showToast('Identitas sekolah berhasil disimpan!');
+        showToast('Identitas sekolah berhasil disimpan & disinkronkan ke Semester 1/2!');
       };
     }
 
@@ -1467,7 +1472,24 @@
           bobot_asas: Number(fd.get('bobot_asas')),
           kktp
         });
-        showToast('Pengaturan Datum & KKTP berhasil disimpan!');
+        const otherPid = getCounterpartSemesterPeriodId(pid);
+        if (otherPid && otherPid !== pid) {
+          await ensureCounterpartPeriodExists(otherPid);
+          await DB.put('datum', {
+            id: `DAT_${otherPid}`,
+            tahun_id: otherPid,
+            tempat_rapor: fd.get('tempat_rapor'),
+            tanggal_terbit_rapor: fd.get('tanggal_terbit_rapor'),
+            tanggal_rapor: fd.get('tanggal_rapor'),
+            tanggal_pts: fd.get('tanggal_pts'),
+            metode_nilai: fd.get('metode_nilai'),
+            bobot_formatif: Number(fd.get('bobot_formatif')),
+            bobot_aslm: Number(fd.get('bobot_aslm')),
+            bobot_asas: Number(fd.get('bobot_asas')),
+            kktp
+          });
+        }
+        showToast('Pengaturan Datum & KKTP berhasil disimpan & disinkronkan ke Semester 1/2!');
       };
     }
 
