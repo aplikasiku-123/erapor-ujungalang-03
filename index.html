@@ -608,6 +608,7 @@
           { id: 'pramuka', label: 'Ekstrakurikuler Pramuka', icon: 'fa-campground', sheet: 'pramuka' },
           { id: 'prestasi_piagam', label: 'Prestasi & Cetak Piagam', icon: 'fa-award', sheet: 'prestasi & Piagam' },
           { id: 'kenaikan', label: 'Keputusan Kenaikan Kelas', icon: 'fa-stairs', sheet: 'KENAIKAN' },
+          { id: 'skl_kelas6', label: 'Cetak SKL & Nilai Ijazah', icon: 'fa-graduation-cap', sheet: 'SKL & IJAZAH', onlyKelas6Sem2: true },
           { id: 'rapor_cetak', label: 'Cetak Rapor & Identitas', icon: 'fa-print', sheet: 'DATA RAPORT, RAPORT, DES' }
         ]
       }
@@ -1043,6 +1044,7 @@
       const activePeriod = periods.find(p => p.id === ACTIVE_PERIOD_ID);
       const isSem2 = activePeriod?.semester === '2';
       const isK5 = isKelas5Active(sekolah?.kelas);
+      const isK6 = resolveKenaikanInfo(sekolah?.kelas).isKelas6;
 
       const schoolName = sekolah?.nama_sekolah || 'SD NEGERI UJUNGALANG 03';
       const sideSchoolEl = document.getElementById('sidebar-school-name');
@@ -1066,6 +1068,7 @@
         const visibleItems = g.items.filter(item => {
           if (item.onlyKelas5 && !isK5) return false;
           if (item.id === 'kenaikan' && !isSem2) return false;
+          if (item.onlyKelas6Sem2 && !(isK6 && isSem2)) return false;
           return true;
         });
         return `
@@ -1094,6 +1097,12 @@
       const activePeriod = periods.find(p => p.id === ACTIVE_PERIOD_ID);
       if (routeId === 'kenaikan' && activePeriod?.semester !== '2') {
         routeId = 'dashboard';
+      }
+      if (routeId === 'skl_kelas6') {
+        const sekCheck = await DB.get('sekolah', `SEK_${ACTIVE_PERIOD_ID}`) || {};
+        if (!(resolveKenaikanInfo(sekCheck.kelas).isKelas6 && activePeriod?.semester === '2')) {
+          routeId = 'dashboard';
+        }
       }
 
       CURRENT_ROUTE = routeId;
@@ -1137,6 +1146,7 @@
       else if (routeId === 'pramuka') await renderPramuka(main);
       else if (routeId === 'prestasi_piagam') await renderPrestasiPiagam(main);
       else if (routeId === 'kenaikan') await renderKenaikan(main);
+      else if (routeId === 'skl_kelas6') await renderSklKelas6(main);
       else if (routeId === 'rapor_cetak') await renderRaporCetak(main);
     }
 
@@ -5022,6 +5032,269 @@
         el.className = `px-3 py-2.5 font-semibold ${statusVal === 'NAIK' ? 'text-emerald-700' : 'text-rose-700'}`;
       }
       showToast('Status kenaikan kelas otomatis diperbarui.', 'info');
+    }
+
+    // --- K2. KHUSUS KELAS VI SEMESTER 2: SURAT KETERANGAN LULUS (SKL) & REKAP NILAI IJAZAH ---
+    function getSklMetaStore() {
+      const pid = ACTIVE_PERIOD_ID;
+      const sklKey = `ERAPOR_SKL_META_${SCHOOL_TENANT_ID}_${pid}`;
+      try {
+        const saved = localStorage.getItem(sklKey);
+        if (saved) return JSON.parse(saved);
+      } catch (e) {}
+      return { nomor_surat: '421.2/   /2027', tanggal_skl: '', siswa: {} };
+    }
+
+    function saveSklGlobalMeta(field, val) {
+      const pid = ACTIVE_PERIOD_ID;
+      const sklKey = `ERAPOR_SKL_META_${SCHOOL_TENANT_ID}_${pid}`;
+      const meta = getSklMetaStore();
+      meta[field] = val;
+      localStorage.setItem(sklKey, JSON.stringify(meta));
+      showToast('Pengaturan SKL tersimpan.', 'info');
+    }
+
+    function saveSklSiswaMeta(siswaId, field, val, refresh = false) {
+      const pid = ACTIVE_PERIOD_ID;
+      const sklKey = `ERAPOR_SKL_META_${SCHOOL_TENANT_ID}_${pid}`;
+      const meta = getSklMetaStore();
+      if (!meta.siswa) meta.siswa = {};
+      if (!meta.siswa[siswaId]) meta.siswa[siswaId] = {};
+      meta.siswa[siswaId][field] = val;
+      localStorage.setItem(sklKey, JSON.stringify(meta));
+      if (refresh) navigate('skl_kelas6');
+    }
+
+    async function renderSklKelas6(container) {
+      const pid = ACTIVE_PERIOD_ID;
+      const [sekolah, datum, cache, kenAll] = await Promise.all([
+        DB.get('sekolah', `SEK_${pid}`),
+        DB.get('datum', `DAT_${pid}`),
+        loadAllAcademicCache(pid),
+        DB.getAll('kenaikan_kelas', pid)
+      ]);
+      const activeMapels = getActiveMapelList(sekolah?.kelas);
+      const sklMeta = getSklMetaStore();
+
+      const rows = [];
+      for (const s of cache.siswa) {
+        let sum = 0;
+        let cnt = 0;
+        for (const m of activeMapels) {
+          const g = await getUnifiedStudentGrade(s, m.kode, cache.datum, cache);
+          if (g.finalScore !== null) {
+            sum += Number(g.finalScore);
+            cnt++;
+          }
+        }
+        const avgRapor = cnt > 0 ? (sum / cnt).toFixed(2) : '-';
+        const sMeta = sklMeta.siswa?.[s.id] || {};
+        const nilaiUs = sMeta.nilai_us !== undefined && sMeta.nilai_us !== '' ? Number(sMeta.nilai_us) : null;
+        const nilaiIjazah = (avgRapor !== '-' && nilaiUs !== null)
+          ? ((Number(avgRapor) + nilaiUs) / 2).toFixed(2)
+          : (nilaiUs !== null ? nilaiUs.toFixed(2) : avgRapor);
+        const ken = kenAll.find(k => k.siswa_id === s.id) || { status: 'NAIK' };
+        rows.push({
+          s,
+          avgRapor,
+          nilaiUs: sMeta.nilai_us ?? '',
+          nilaiIjazah,
+          noPeserta: sMeta.no_peserta || '',
+          statusLulus: ken.status === 'TINGGAL' ? 'TIDAK LULUS' : 'LULUS'
+        });
+      }
+
+      container.innerHTML = `
+        <div class="space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div>
+              <h2 class="text-base font-bold text-slate-800">Surat Keterangan Lulus (SKL) & Rekap Nilai Ijazah (Khusus Kelas VI Semester 2)</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Menu ini hanya tampil pada Kelas VI Semester 2. Rata-rata nilai rapor terisi otomatis; silakan isi Nomor Surat, Nomor Peserta Ujian, dan Nilai Ujian Sekolah (ASAJ) bila diperlukan.</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">Nomor Surat SKL</label>
+                <input value="${escapeHtml(sklMeta.nomor_surat || '')}" onchange="saveSklGlobalMeta('nomor_surat', this.value)" placeholder="Contoh: 421.2/045/2027" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold" />
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-700 mb-1">Tanggal Terbit SKL</label>
+                <input value="${escapeHtml(sklMeta.tanggal_skl || datum?.tanggal_rapor || '')}" onchange="saveSklGlobalMeta('tanggal_skl', this.value)" placeholder="Contoh: 2 Juni 2027" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold" />
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead class="bg-slate-800 text-white text-[11px]">
+                <tr>
+                  <th class="px-3 py-3 text-center w-10">No</th>
+                  <th class="px-3 py-3 text-left min-w-[170px]">Nama Peserta Didik</th>
+                  <th class="px-3 py-3 text-left min-w-[160px]">No. Peserta Ujian / Ijazah</th>
+                  <th class="px-3 py-3 text-center w-24">Rata2 Rapor</th>
+                  <th class="px-3 py-3 text-center w-28">Nilai ASAJ/US</th>
+                  <th class="px-3 py-3 text-center w-28 bg-emerald-800">Nilai Akhir</th>
+                  <th class="px-3 py-3 text-center w-28">Status</th>
+                  <th class="px-3 py-3 text-center w-28">Cetak SKL</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${rows.length === 0 ? `<tr><td colspan="8" class="p-8 text-center text-slate-400">Belum ada data peserta didik Kelas VI.</td></tr>` :
+                rows.map((r, idx) => `
+                  <tr class="hover:bg-slate-50">
+                    <td class="px-3 py-2.5 text-center text-slate-500">${idx + 1}</td>
+                    <td class="px-3 py-2.5 font-bold text-slate-800">${escapeHtml(r.s.nama)}</td>
+                    <td class="p-1.5">
+                      <input value="${escapeHtml(r.noPeserta)}" onchange="saveSklSiswaMeta('${r.s.id}', 'no_peserta', this.value, false)" placeholder="Contoh: 01-234-001" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono" />
+                    </td>
+                    <td class="px-3 py-2.5 text-center font-semibold">${r.avgRapor.replace('.', ',')}</td>
+                    <td class="p-1.5 text-center">
+                      <input type="number" min="0" max="100" step="0.01" value="${r.nilaiUs}" onchange="saveSklSiswaMeta('${r.s.id}', 'nilai_us', this.value, true)" placeholder="-" class="cell-input border-slate-200" />
+                    </td>
+                    <td class="px-3 py-2.5 text-center font-extrabold text-emerald-700 bg-emerald-50/50">${String(r.nilaiIjazah).replace('.', ',')}</td>
+                    <td class="px-3 py-2.5 text-center">
+                      <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${r.statusLulus === 'LULUS' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${r.statusLulus}</span>
+                    </td>
+                    <td class="px-3 py-2.5 text-center">
+                      <button onclick="printSkLSingle('${r.s.id}')" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">
+                        <i class="fa-solid fa-print mr-1"></i> SKL
+                      </button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    async function printSkLSingle(siswaId) {
+      const pid = ACTIVE_PERIOD_ID;
+      const [sekolah, datum, periods, cache, kenAll] = await Promise.all([
+        DB.get('sekolah', `SEK_${pid}`),
+        DB.get('datum', `DAT_${pid}`),
+        DB.getAll('tahun_pelajaran'),
+        loadAllAcademicCache(pid),
+        DB.getAll('kenaikan_kelas', pid)
+      ]);
+      const period = periods.find(p => p.id === pid);
+      const s = cache.siswa.find(x => x.id === siswaId);
+      if (!s) return;
+
+      const sklMeta = getSklMetaStore();
+      const sMeta = sklMeta.siswa?.[s.id] || {};
+      const activeMapels = getActiveMapelList(sekolah?.kelas);
+      const ken = kenAll.find(k => k.siswa_id === s.id) || { status: 'NAIK' };
+      const statusLulus = ken.status === 'TINGGAL' ? 'TIDAK LULUS' : 'LULUS';
+
+      let sumFinal = 0;
+      let cntFinal = 0;
+      const nilaiRows = [];
+      for (let i = 0; i < activeMapels.length; i++) {
+        const m = activeMapels[i];
+        const g = await getUnifiedStudentGrade(s, m.kode, cache.datum, cache);
+        const val = g.finalScore !== null ? g.finalScore : null;
+        if (val !== null) {
+          sumFinal += Number(val);
+          cntFinal++;
+        }
+        nilaiRows.push(`
+          <tr>
+            <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center;">${i + 1}</td>
+            <td style="border:0.5pt solid #1e293b; padding:5px 8px;">${escapeHtml(m.nama)}</td>
+            <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center; font-weight:700;">${val !== null ? val : '-'}</td>
+          </tr>
+        `);
+      }
+
+      const avgRapor = cntFinal > 0 ? (sumFinal / cntFinal).toFixed(2) : '-';
+      const nilaiUs = sMeta.nilai_us !== undefined && sMeta.nilai_us !== '' ? Number(sMeta.nilai_us) : null;
+      const nilaiAkhir = (avgRapor !== '-' && nilaiUs !== null)
+        ? ((Number(avgRapor) + nilaiUs) / 2).toFixed(2)
+        : (nilaiUs !== null ? nilaiUs.toFixed(2) : avgRapor);
+
+      const tempatTtd = datum?.tempat_rapor || sekolah?.kelurahan || 'Ujungalang';
+      const tglSkl = sklMeta.tanggal_skl || datum?.tanggal_rapor || '';
+      const ttl = [s.tempat_lahir, formatTanggalIndo(s.tgl_lahir)].filter(Boolean).join(', ');
+
+      const html = `
+        <div class="print-page" style="font-family:'Times New Roman', Georgia, serif; color:#000; padding:12mm 16mm; box-sizing:border-box;">
+          <div style="text-align:center; border-bottom:2.5pt double #000; padding-bottom:8px; margin-bottom:16px;">
+            <div style="font-size:12pt; font-weight:700;">PEMERINTAH ${escapeHtml((sekolah?.kabupaten || 'KABUPATEN CILACAP').toUpperCase())}</div>
+            <div style="font-size:14pt; font-weight:800;">${escapeHtml((sekolah?.nama_sekolah || DEFAULT_SCHOOL_NAME).toUpperCase())}</div>
+            <div style="font-size:9.5pt;">Alamat: ${escapeHtml(sekolah?.alamat || '-')} Desa ${escapeHtml(sekolah?.kelurahan || '')} Kec. ${escapeHtml(sekolah?.kecamatan || '')}</div>
+          </div>
+
+          <div style="text-align:center; margin-bottom:14px;">
+            <div style="font-size:13pt; font-weight:800; text-decoration:underline;">SURAT KETERANGAN LULUS</div>
+            <div style="font-size:10.5pt;">Nomor : ${escapeHtml(sklMeta.nomor_surat || '421.2/   /2027')}</div>
+          </div>
+
+          <p style="font-size:11pt; line-height:1.5; margin-bottom:10px; text-align:justify;">
+            Yang bertanda tangan di bawah ini, Kepala ${escapeHtml(sekolah?.nama_sekolah || DEFAULT_SCHOOL_NAME)}, menerangkan bahwa:
+          </p>
+
+          <table style="width:100%; font-size:11pt; line-height:1.55; margin-bottom:12px;">
+            <tr><td style="width:190px;">Nama Lengkap</td><td style="width:12px;">:</td><td><b>${escapeHtml(s.nama)}</b></td></tr>
+            <tr><td>Tempat, Tanggal Lahir</td><td>:</td><td>${escapeHtml(ttl || '-')}</td></tr>
+            <tr><td>Nama Orang Tua / Wali</td><td>:</td><td>${escapeHtml(s.ayah || s.ibu || s.wali_nama || '-')}</td></tr>
+            <tr><td>NIS / NISN</td><td>:</td><td>${escapeHtml(s.nis || '-')} / ${escapeHtml(s.nisn || '-')}</td></tr>
+            <tr><td>Nomor Peserta Ujian</td><td>:</td><td>${escapeHtml(sMeta.no_peserta || '-')}</td></tr>
+          </table>
+
+          <p style="font-size:11pt; line-height:1.5; text-align:justify; margin-bottom:12px;">
+            Berdasarkan hasil rapat dewan guru tentang kelulusan peserta didik Tahun Pelajaran ${escapeHtml(period?.tahun || '2026/2027')}, yang bersangkutan dinyatakan:
+          </p>
+
+          <div style="text-align:center; font-size:14pt; font-weight:800; border:1.5pt solid #000; padding:6px 12px; width:240px; margin:0 auto 14px auto; letter-spacing:1px;">
+            ${statusLulus}
+          </div>
+
+          <table class="rapor-table" style="width:100%; border-collapse:collapse; font-size:10pt; margin-bottom:12px;">
+            <thead>
+              <tr>
+                <th style="border:0.5pt solid #1e293b; padding:5px; background:#d9d9d9 !important; width:36px;">No</th>
+                <th style="border:0.5pt solid #1e293b; padding:5px 8px; background:#d9d9d9 !important; text-align:left;">Mata Pelajaran</th>
+                <th style="border:0.5pt solid #1e293b; padding:5px; background:#d9d9d9 !important; width:90px;">Nilai Rapor</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${nilaiRows.join('')}
+              <tr>
+                <td colspan="2" style="border:0.5pt solid #1e293b; padding:5px 8px; font-weight:700; text-align:right;">Rata-rata Nilai Rapor</td>
+                <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center; font-weight:700;">${String(avgRapor).replace('.', ',')}</td>
+              </tr>
+              ${nilaiUs !== null ? `
+              <tr>
+                <td colspan="2" style="border:0.5pt solid #1e293b; padding:5px 8px; font-weight:700; text-align:right;">Nilai Ujian Sekolah (ASAJ)</td>
+                <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center; font-weight:700;">${nilaiUs}</td>
+              </tr>
+              <tr>
+                <td colspan="2" style="border:0.5pt solid #1e293b; padding:5px 8px; font-weight:700; text-align:right;">Nilai Akhir / Ijazah</td>
+                <td style="border:0.5pt solid #1e293b; padding:5px; text-align:center; font-weight:800;">${String(nilaiAkhir).replace('.', ',')}</td>
+              </tr>
+              ` : ''}
+            </tbody>
+          </table>
+
+          <p style="font-size:10.5pt; line-height:1.45; margin-bottom:16px;">
+            Surat keterangan ini berlaku sementara sampai diterbitkannya Ijazah asli.
+          </p>
+
+          <table style="width:100%; font-size:11pt;">
+            <tr>
+              <td style="width:55%;"></td>
+              <td style="width:45%; text-align:left; vertical-align:top;">
+                ${escapeHtml(tempatTtd)}, ${escapeHtml(tglSkl)}<br>
+                Kepala Sekolah,<br><br><br><br>
+                <b>${escapeHtml(sekolah?.kepsek_nama || '')}</b><br>
+                NIP. ${escapeHtml(sekolah?.kepsek_nip || '-')}
+              </td>
+            </tr>
+          </table>
+        </div>
+      `;
+      triggerPrintHTML(html, `SKL - ${s.nama}`);
     }
 
     /**
