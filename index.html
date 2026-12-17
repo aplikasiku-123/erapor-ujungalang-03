@@ -86,6 +86,21 @@
     </div>
   </div>
 
+  <!-- CUSTOM EDIT TEXT MODAL (Untuk Edit LM & TP tanpa prompt browser) -->
+  <div id="edit-text-modal" class="fixed inset-0 z-[75] hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-100">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="edit-text-title" class="text-base font-bold text-slate-800">Edit Teks</h3>
+        <button id="edit-text-close" type="button" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <textarea id="edit-text-input" rows="4" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs leading-relaxed focus:outline-none focus:border-blue-500 mb-4"></textarea>
+      <div class="flex justify-end gap-2">
+        <button id="edit-text-cancel" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Batal</button>
+        <button id="edit-text-save" type="button" class="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white">Simpan Perubahan</button>
+      </div>
+    </div>
+  </div>
+
   <!-- LOGIN GATE (GURU KELAS & ADMIN) -->
   <div id="login-gate" class="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 flex items-center justify-center p-4 no-print">
     <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200/80">
@@ -2094,7 +2109,10 @@
                         </div>
                         <div class="font-semibold ${isSelected ? 'text-slate-900' : 'text-slate-700'} leading-snug">${escapeHtml(lm.nama)}</div>
                       </div>
-                      <button type="button" onclick="event.stopPropagation(); deleteLM('${lm.id}')" class="text-rose-500 hover:text-rose-700 p-1.5 shrink-0" title="Hapus LM"><i class="fa-solid fa-trash"></i></button>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" onclick="event.stopPropagation(); editLM('${lm.id}')" class="text-amber-600 hover:text-amber-700 p-1.5" title="Edit LM"><i class="fa-solid fa-pen"></i></button>
+                        <button type="button" onclick="event.stopPropagation(); deleteLM('${lm.id}')" class="text-rose-500 hover:text-rose-700 p-1.5" title="Hapus LM"><i class="fa-solid fa-trash"></i></button>
+                      </div>
                     </div>
                   `;
                 }).join('')}
@@ -2131,7 +2149,10 @@
                       <span class="inline-block px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mb-1">TP.${idx + 1}</span>
                       <p class="text-slate-700 leading-relaxed">${escapeHtml(tp.deskripsi)}</p>
                     </div>
-                    <button onclick="deleteTP('${tp.id}')" class="text-rose-500 hover:text-rose-700 p-1.5"><i class="fa-solid fa-trash"></i></button>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" onclick="editTP('${tp.id}')" class="text-amber-600 hover:text-amber-700 p-1.5" title="Edit TP"><i class="fa-solid fa-pen"></i></button>
+                      <button type="button" onclick="deleteTP('${tp.id}')" class="text-rose-500 hover:text-rose-700 p-1.5" title="Hapus TP"><i class="fa-solid fa-trash"></i></button>
+                    </div>
                   </div>
                 `).join('')}
               </div>
@@ -2178,6 +2199,52 @@
       if (SELECTED_LM_ID === id) SELECTED_LM_ID = '';
       showToast('Lingkup Materi dihapus.');
       navigate('tp');
+    }
+    async function editLM(id) {
+      const lm = await DB.get('lingkup_materi', id);
+      if (!lm) return;
+      const newNama = await customEditTextModal(`Edit Lingkup Materi (${lm.kode_lm || 'LM'})`, lm.nama || '');
+      if (newNama === null) return;
+      const trimmed = newNama.trim();
+      if (!trimmed) return;
+      lm.nama = trimmed;
+      await DB.put('lingkup_materi', lm);
+      showToast('Lingkup Materi berhasil diperbarui!');
+      navigate('tp');
+    }
+    async function editTP(id) {
+      const tp = await DB.get('tujuan_pembelajaran', id);
+      if (!tp) return;
+      const newDesk = await customEditTextModal(`Edit Tujuan Pembelajaran (${tp.kode_tp || 'TP'})`, tp.deskripsi || '');
+      if (newDesk === null) return;
+      const trimmed = newDesk.trim();
+      if (!trimmed) return;
+      tp.deskripsi = trimmed;
+      await DB.put('tujuan_pembelajaran', tp);
+      showToast('Tujuan Pembelajaran berhasil diperbarui!');
+      navigate('tp');
+    }
+    function customEditTextModal(title, initialValue = '') {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('edit-text-modal');
+        const titleEl = document.getElementById('edit-text-title');
+        const inputEl = document.getElementById('edit-text-input');
+        if (!modal || !inputEl) return resolve(null);
+        if (titleEl) titleEl.textContent = title;
+        inputEl.value = initialValue;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => inputEl.focus(), 50);
+
+        const cleanup = (res) => {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+          resolve(res);
+        };
+        document.getElementById('edit-text-save').onclick = () => cleanup(inputEl.value);
+        document.getElementById('edit-text-cancel').onclick = () => cleanup(null);
+        document.getElementById('edit-text-close').onclick = () => cleanup(null);
+      });
     }
     async function deleteTP(id) {
       const target = await DB.get('tujuan_pembelajaran', id);
