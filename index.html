@@ -127,6 +127,10 @@
         <!-- PANEL 1: LOGIN GURU KELAS -->
         <form id="form-login-guru" class="space-y-4 text-xs">
           <div>
+            <label class="block font-bold text-slate-700 mb-1.5">Pilih Tahun Pelajaran</label>
+            <select id="login-tahun-select" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:border-blue-500"></select>
+          </div>
+          <div>
             <label class="block font-bold text-slate-700 mb-1.5">Pilih Nama Guru Kelas Pengampu</label>
             <select id="login-guru-select" onchange="handleLoginGuruChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:border-blue-500"></select>
           </div>
@@ -213,6 +217,11 @@
                 <option value="IV (Empat)" selected>IV (Empat)</option>
                 <option value="V (Lima)">V (Lima)</option>
                 <option value="VI (Enam)">VI (Enam)</option>
+                <option value="Agama">Agama (Semua Agama)</option>
+                <option value="Agama Islam">Agama Islam</option>
+                <option value="Agama Kristen">Agama Kristen</option>
+                <option value="Agama Katolik">Agama Katolik</option>
+                <option value="PJOK">PJOK</option>
               </select>
             </div>
             <div>
@@ -241,6 +250,21 @@
               </button>
             </div>
           </form>
+
+          <!-- Kelola Tahun Pelajaran (Khusus Admin) -->
+          <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-3 text-xs">
+            <div class="font-bold text-slate-800 flex items-center gap-2">
+              <i class="fa-solid fa-calendar-days text-blue-600"></i> Kelola Tahun Pelajaran
+            </div>
+            <p class="text-[11px] text-slate-500">Tambah tahun pelajaran baru (contoh: 2027/2028). Data antar tahun pelajaran tersimpan terpisah.</p>
+            <form id="form-admin-add-tahun" class="flex gap-2">
+              <input id="admin-input-tahun-baru" type="text" required placeholder="Contoh: 2027/2028" class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 bg-white focus:outline-none focus:border-blue-500" />
+              <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shrink-0 transition">
+                Tambah
+              </button>
+            </form>
+            <div id="admin-tahun-list" class="flex flex-wrap gap-1.5 pt-1"></div>
+          </div>
         </div>
 
         <!-- Kolom Kanan (7 Kolom): Tabel Daftar Guru Kelas Terdaftar -->
@@ -307,6 +331,19 @@
             Semester 2 (Genap)
           </button>
         </div>
+      </div>
+
+      <!-- Pilihan Kelas Khusus Guru Mapel Agama -->
+      <div id="sidebar-class-switcher" class="hidden p-3 mx-3 mt-2 rounded-xl bg-indigo-900/50 border border-indigo-500/40">
+        <label class="block text-[10px] uppercase tracking-wider text-indigo-200 font-semibold mb-1.5">Pilih Kelas yang Diampu</label>
+        <select id="sidebar-class-select" onchange="switchClassAsGuruMapel(this.value)" class="w-full px-2.5 py-2 rounded-lg bg-slate-900 text-white border border-indigo-400/50 text-xs font-bold focus:outline-none focus:border-indigo-300">
+          <option value="K1">Kelas I (Satu)</option>
+          <option value="K2">Kelas II (Dua)</option>
+          <option value="K3">Kelas III (Tiga)</option>
+          <option value="K4">Kelas IV (Empat)</option>
+          <option value="K5">Kelas V (Lima)</option>
+          <option value="K6">Kelas VI (Enam)</option>
+        </select>
       </div>
 
       <!-- Navigation Menu Tree -->
@@ -639,7 +676,43 @@
     let db = null;
     let ACTIVE_CLASS_KEY = 'K1';
     let ACTIVE_PERIOD_ID = '2025_2026_2';
+    let ACTIVE_TAHUN_LABEL = '2026/2027';
     let CURRENT_ROUTE = 'dashboard';
+    let CURRENT_USER_ROLE = 'GURU_KELAS'; // 'GURU_KELAS' | 'GURU_AGAMA'
+    let CURRENT_AGAMA_SCOPE = 'ALL'; // 'ALL' | 'Islam' | 'Kristen' | 'Katolik'
+    let CURRENT_GURU_LOGIN_NAME = '';
+
+    function isGuruAgamaMode() {
+      return CURRENT_USER_ROLE === 'GURU_AGAMA';
+    }
+
+    function getAgamaScopeFromKelasLabel(kelasLabel) {
+      const k = String(kelasLabel || '').toLowerCase();
+      if (k.includes('agama islam')) return 'Islam';
+      if (k.includes('agama kristen')) return 'Kristen';
+      if (k.includes('agama katolik')) return 'Katolik';
+      if (k.includes('agama')) return 'ALL';
+      return null;
+    }
+
+    function getKelasLabelFromKey(classKey) {
+      const map = {
+        K1: 'I (Satu)',
+        K2: 'II (Dua)',
+        K3: 'III (Tiga)',
+        K4: 'IV (Empat)',
+        K5: 'V (Lima)',
+        K6: 'VI (Enam)'
+      };
+      return map[classKey] || 'IV (Empat)';
+    }
+
+    function getTahunSlug(tahunLabel) {
+      const clean = String(tahunLabel || '2026/2027').trim();
+      // Jaga kompatibilitas penuh dengan data lama yang sudah tersimpan di ID 2025_2026_*
+      if (clean === '2026/2027') return '2025_2026';
+      return clean.replace(/[^0-9]/g, '_').replace(/_+/g, '_');
+    }
 
     function getClassKeyFromLabel(kelasStr) {
       const upper = String(kelasStr || '').toUpperCase();
@@ -918,30 +991,28 @@
         tahun: '2026/2027',
         semester: '2'
       };
-      const baseId = getBasePeriodId(baseRef.id);
-      const scopedId = buildScopedPeriodId(baseId, ACTIVE_CLASS_KEY);
+      const targetTahun = ACTIVE_TAHUN_LABEL || baseRef.tahun || '2026/2027';
+      const targetSlug = getTahunSlug(targetTahun);
+      const sem = baseRef.semester || '2';
+      const scopedId = buildScopedPeriodId(`${targetSlug}_${sem}`, ACTIVE_CLASS_KEY);
       ACTIVE_PERIOD_ID = scopedId;
 
       let activePeriod = periods.find(p => p.id === scopedId);
       if (!activePeriod) {
         activePeriod = {
           id: scopedId,
-          tahun: '2026/2027',
-          semester: baseRef.semester || '2',
+          tahun: targetTahun,
+          semester: sem,
           kelas_key: ACTIVE_CLASS_KEY,
-          label: `2026/2027 - Semester ${baseRef.semester || '2'} (${(baseRef.semester || '2') === '2' ? 'Genap' : 'Ganjil'})`,
+          label: `${targetTahun} - Semester ${sem} (${sem === '2' ? 'Genap' : 'Ganjil'})`,
           is_aktif: true
         };
-        await DB.put('tahun_pelajaran', activePeriod);
-      } else if (activePeriod.tahun !== '2026/2027') {
-        activePeriod.tahun = '2026/2027';
-        activePeriod.label = `2026/2027 - Semester ${activePeriod.semester || '2'} (${(activePeriod.semester || '2') === '2' ? 'Genap' : 'Ganjil'})`;
         await DB.put('tahun_pelajaran', activePeriod);
       }
 
       const existingSek = await DB.get('sekolah', `SEK_${scopedId}`);
       if (!existingSek) {
-        const refSek = await DB.get('sekolah', `SEK_${baseId}`) || {};
+        const refSek = await DB.get('sekolah', `SEK_${getBasePeriodId(baseRef.id)}`) || {};
         const kelasLabel = overrideKelasLabel || (ACTIVE_CLASS_KEY === 'K1' ? 'I (Satu)' : 'IV (Empat)');
         const kelasUpper = String(kelasLabel).toUpperCase();
         let fase = 'B';
@@ -1076,16 +1147,40 @@
           : 'py-2 px-2 rounded-lg text-[11px] font-semibold transition text-center bg-slate-900 text-slate-400 hover:text-white';
       }
 
-      document.getElementById('header-school-info').textContent = `${schoolName} • Kelas ${sekolah?.kelas || 'IV (Empat)'} • Guru: ${sekolah?.guru_nama || '-'} • Semester ${isSem2 ? '2 (Genap)' : '1 (Ganjil)'}`;
+      const classSwitcher = document.getElementById('sidebar-class-switcher');
+      const classSelect = document.getElementById('sidebar-class-select');
+      if (classSwitcher && classSelect) {
+        if (isGuruAgamaMode()) {
+          classSwitcher.classList.remove('hidden');
+          classSelect.value = ACTIVE_CLASS_KEY;
+        } else {
+          classSwitcher.classList.add('hidden');
+        }
+      }
+
+      document.getElementById('header-school-info').textContent = `${schoolName} • Kelas ${sekolah?.kelas || 'IV (Empat)'} • ${isGuruAgamaMode() ? 'Guru Mapel Agama: ' + CURRENT_GURU_LOGIN_NAME : 'Guru: ' + (sekolah?.guru_nama || '-')} • TP ${activePeriod?.tahun || ACTIVE_TAHUN_LABEL} • Semester ${isSem2 ? '2 (Genap)' : '1 (Ganjil)'}`;
 
       const nav = document.getElementById('sidebar-nav');
       nav.innerHTML = MENU_GROUPS.map(g => {
-        const visibleItems = g.items.filter(item => {
-          if (item.onlyKelas5 && !isK5) return false;
-          if (item.id === 'kenaikan' && !isSem2) return false;
-          if (item.onlyKelas6Sem2 && !(isK6 && isSem2)) return false;
-          return true;
-        });
+        let visibleItems = [];
+        if (isGuruAgamaMode()) {
+          visibleItems = g.items.filter(item => {
+            if (item.id === 'datum' || item.id === 'tp') return true;
+            if (item.id === 'rekap_agama') return CURRENT_AGAMA_SCOPE === 'ALL';
+            if (item.id === 'nilai_agama_islam') return CURRENT_AGAMA_SCOPE === 'ALL' || CURRENT_AGAMA_SCOPE === 'Islam';
+            if (item.id === 'nilai_agama_kristen') return CURRENT_AGAMA_SCOPE === 'ALL' || CURRENT_AGAMA_SCOPE === 'Kristen';
+            if (item.id === 'nilai_agama_katolik') return CURRENT_AGAMA_SCOPE === 'ALL' || CURRENT_AGAMA_SCOPE === 'Katolik';
+            return false;
+          });
+        } else {
+          visibleItems = g.items.filter(item => {
+            if (item.onlyKelas5 && !isK5) return false;
+            if (item.id === 'kenaikan' && !isSem2) return false;
+            if (item.onlyKelas6Sem2 && !(isK6 && isSem2)) return false;
+            return true;
+          });
+        }
+        if (visibleItems.length === 0) return '';
         return `
         <div>
           <div class="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">${g.title}</div>
@@ -1404,20 +1499,22 @@
       const sekolah = await DB.get('sekolah', `SEK_${pid}`) || {};
       const activeMapels = getActiveMapelList(sekolah.kelas);
       const datum = await DB.get('datum', `DAT_${pid}`) || { id: `DAT_${pid}`, tahun_id: pid, kktp: {} };
+      const isAgamaUser = isGuruAgamaMode();
+      const kktpMapelsToShow = isAgamaUser ? activeMapels.filter(m => m.isAgama) : activeMapels;
 
       container.innerHTML = `
         <form id="form-datum" class="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-6">
           <div class="flex items-center justify-between border-b border-slate-100 pb-4">
             <div>
-              <h2 class="text-base font-bold text-slate-800">Parameter Rapor, Pembobotan, & KKTP (DATUM)</h2>
-              <p class="text-xs text-slate-500">Atur tanggal penerbitan rapor, rumus pembobotan nilai akhir, serta kriteria ketercapaian tujuan pembelajaran.</p>
+              <h2 class="text-base font-bold text-slate-800">${isAgamaUser ? 'Pengaturan KKTP Khusus Pendidikan Agama' : 'Parameter Rapor, Pembobotan, & KKTP (DATUM)'}</h2>
+              <p class="text-xs text-slate-500">${isAgamaUser ? 'Anda login sebagai Guru Mapel Agama. Anda hanya dapat mengubah KKTP Pendidikan Agama dan Budi Pekerti.' : 'Atur tanggal penerbitan rapor, rumus pembobotan nilai akhir, serta kriteria ketercapaian tujuan pembelajaran. (KKTP Agama dikelola oleh Guru Mapel Agama).'}</p>
             </div>
             <button type="submit" class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition">
               <i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Pengaturan
             </button>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          <div class="${isAgamaUser ? 'hidden' : 'grid'} grid-cols-1 md:grid-cols-4 gap-4 text-xs">
             <div>
               <label class="block font-semibold text-slate-700 mb-1">Tempat Penerbitan Rapor</label>
               <input name="tempat_rapor" value="${escapeHtml(datum.tempat_rapor || 'Kampung Laut')}" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
@@ -1436,7 +1533,7 @@
             </div>
           </div>
 
-          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 text-xs">
+          <div class="${isAgamaUser ? 'hidden' : 'block'} p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 text-xs">
             <div class="font-bold text-slate-800">Rumus Pengolahan Nilai Akhir Rapor (LPRAPOR)</div>
             <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
               <div class="md:col-span-2">
@@ -1464,14 +1561,20 @@
           </div>
 
           <div>
-            <h3 class="text-sm font-bold text-slate-800 mb-3">KKTP (Kriteria Ketercapaian Tujuan Pembelajaran) per Mata Pelajaran</h3>
+            <h3 class="text-sm font-bold text-slate-800 mb-3">${isAgamaUser ? 'KKTP Pendidikan Agama & Budi Pekerti' : 'KKTP (Kriteria Ketercapaian Tujuan Pembelajaran) per Mata Pelajaran'}</h3>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-              ${activeMapels.map(m => `
-                <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50/50">
-                  <span class="font-semibold text-slate-700">${m.nama}</span>
-                  <input type="number" min="0" max="100" name="kktp_${m.kode}" value="${datum.kktp?.[m.kode] ?? 70}" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-center font-bold text-blue-700" />
+              ${kktpMapelsToShow.map(m => {
+                const lockAgama = m.isAgama && !isAgamaUser;
+                return `
+                <div class="flex items-center justify-between p-3 rounded-xl border ${lockAgama ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200 bg-slate-50/50'}">
+                  <div>
+                    <span class="font-semibold text-slate-700">${m.nama}</span>
+                    ${lockAgama ? `<div class="text-[10px] text-amber-700 font-semibold mt-0.5"><i class="fa-solid fa-lock mr-1"></i>Dikelola Guru Agama</div>` : ''}
+                  </div>
+                  <input type="number" min="0" max="100" name="kktp_${m.kode}" value="${datum.kktp?.[m.kode] ?? 70}" ${lockAgama ? 'disabled' : ''} class="w-16 px-2 py-1.5 rounded-lg border ${lockAgama ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed' : 'border-slate-300 bg-white text-blue-700'} text-center font-bold" />
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           </div>
         </form>
@@ -1481,40 +1584,39 @@
         e.preventDefault();
         const fd = new FormData(e.target);
         const kktp = { ...(datum.kktp || {}) };
-        activeMapels.forEach(m => {
-          kktp[m.kode] = Number(fd.get(`kktp_${m.kode}`) || 70);
-        });
-        await DB.put('datum', {
+        if (isAgamaUser) {
+          kktp['PAI'] = Number(fd.get('kktp_PAI') ?? datum.kktp?.['PAI'] ?? 70);
+        } else {
+          activeMapels.forEach(m => {
+            if (!m.isAgama) {
+              kktp[m.kode] = Number(fd.get(`kktp_${m.kode}`) || 70);
+            }
+          });
+        }
+        const payload = {
           id: `DAT_${pid}`,
           tahun_id: pid,
-          tempat_rapor: fd.get('tempat_rapor'),
-          tanggal_terbit_rapor: fd.get('tanggal_terbit_rapor'),
-          tanggal_rapor: fd.get('tanggal_rapor'),
-          tanggal_pts: fd.get('tanggal_pts'),
-          metode_nilai: fd.get('metode_nilai'),
-          bobot_formatif: Number(fd.get('bobot_formatif')),
-          bobot_aslm: Number(fd.get('bobot_aslm')),
-          bobot_asas: Number(fd.get('bobot_asas')),
+          tempat_rapor: isAgamaUser ? (datum.tempat_rapor || 'Kampung Laut') : fd.get('tempat_rapor'),
+          tanggal_terbit_rapor: isAgamaUser ? (datum.tanggal_terbit_rapor || '') : fd.get('tanggal_terbit_rapor'),
+          tanggal_rapor: isAgamaUser ? (datum.tanggal_rapor || '20 Juni 2026') : fd.get('tanggal_rapor'),
+          tanggal_pts: isAgamaUser ? (datum.tanggal_pts || '14 Maret 2026') : fd.get('tanggal_pts'),
+          metode_nilai: isAgamaUser ? (datum.metode_nilai || 'RATA3') : fd.get('metode_nilai'),
+          bobot_formatif: isAgamaUser ? Number(datum.bobot_formatif ?? 40) : Number(fd.get('bobot_formatif')),
+          bobot_aslm: isAgamaUser ? Number(datum.bobot_aslm ?? 30) : Number(fd.get('bobot_aslm')),
+          bobot_asas: isAgamaUser ? Number(datum.bobot_asas ?? 30) : Number(fd.get('bobot_asas')),
           kktp
-        });
+        };
+        await DB.put('datum', payload);
         const otherPid = getCounterpartSemesterPeriodId(pid);
         if (otherPid && otherPid !== pid) {
           await ensureCounterpartPeriodExists(otherPid);
           await DB.put('datum', {
+            ...payload,
             id: `DAT_${otherPid}`,
-            tahun_id: otherPid,
-            tempat_rapor: fd.get('tempat_rapor'),
-            tanggal_terbit_rapor: fd.get('tanggal_terbit_rapor'),
-            tanggal_rapor: fd.get('tanggal_rapor'),
-            tanggal_pts: fd.get('tanggal_pts'),
-            metode_nilai: fd.get('metode_nilai'),
-            bobot_formatif: Number(fd.get('bobot_formatif')),
-            bobot_aslm: Number(fd.get('bobot_aslm')),
-            bobot_asas: Number(fd.get('bobot_asas')),
-            kktp
+            tahun_id: otherPid
           });
         }
-        showToast('Pengaturan Datum & KKTP berhasil disimpan & disinkronkan ke Semester 1/2!');
+        showToast(isAgamaUser ? 'KKTP Pendidikan Agama berhasil disimpan!' : 'Pengaturan Datum & KKTP berhasil disimpan & disinkronkan ke Semester 1/2!');
       };
     }
 
@@ -2035,13 +2137,17 @@
       const pid = ACTIVE_PERIOD_ID;
       const sekolah = await DB.get('sekolah', `SEK_${pid}`) || {};
       const activeMapels = getActiveMapelList(sekolah.kelas);
-      const allMapel = [
-        ...AGAMA_MAPEL.map(a => ({ kode: a.kode, nama: a.nama })),
-        ...activeMapels.filter(m => !m.isAgama).map(m => ({ kode: m.kode, nama: m.nama }))
-      ];
+      const isAgamaUser = isGuruAgamaMode();
+      const allMapel = isAgamaUser
+        ? AGAMA_MAPEL.filter(a => CURRENT_AGAMA_SCOPE === 'ALL' || a.agama === CURRENT_AGAMA_SCOPE).map(a => ({ kode: a.kode, nama: a.nama }))
+        : [
+            ...AGAMA_MAPEL.map(a => ({ kode: a.kode, nama: `${a.nama} (Lihat Saja)` })),
+            ...activeMapels.filter(m => !m.isAgama).map(m => ({ kode: m.kode, nama: m.kode === 'PJOK' ? `${m.nama} (Lihat Saja)` : m.nama }))
+          ];
       if (!allMapel.some(m => m.kode === SELECTED_TP_MAPEL)) {
-        SELECTED_TP_MAPEL = allMapel[0]?.kode || 'PPKN';
+        SELECTED_TP_MAPEL = allMapel[0]?.kode || (isAgamaUser ? 'AGAMA_ISLAM' : 'PPKN');
       }
+      const isReadOnlyTP = !isAgamaUser && (SELECTED_TP_MAPEL.startsWith('AGAMA_') || SELECTED_TP_MAPEL === 'PJOK');
 
       const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === SELECTED_TP_MAPEL);
       const allTpsMapel = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === SELECTED_TP_MAPEL);
@@ -2071,13 +2177,19 @@
               <select onchange="SELECTED_TP_MAPEL = this.value; SELECTED_LM_ID = ''; navigate('tp');" class="w-full sm:w-64 px-3.5 py-2.5 rounded-xl border border-blue-300 bg-blue-50/50 text-xs font-bold text-blue-900 focus:outline-none">
                 ${allMapel.map(m => `<option value="${m.kode}" ${m.kode === SELECTED_TP_MAPEL ? 'selected' : ''}>${m.nama}</option>`).join('')}
               </select>
-              <button onclick="downloadTemplateTP()" class="px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition">
-                <i class="fa-solid fa-file-excel mr-1"></i> Unduh Template LM & TP
-              </button>
-              <label class="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition cursor-pointer inline-flex items-center">
-                <i class="fa-solid fa-file-import mr-1"></i> Impor LM & TP Excel
-                <input type="file" accept=".xlsx,.xls,.csv" onchange="importTemplateTP(event)" class="hidden" />
-              </label>
+              ${isReadOnlyTP ? `
+                <span class="px-3 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5">
+                  <i class="fa-solid fa-lock"></i> Mode Lihat Saja (Dikelola Guru Mapel)
+                </span>
+              ` : `
+                <button onclick="downloadTemplateTP()" class="px-3.5 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition">
+                  <i class="fa-solid fa-file-excel mr-1"></i> Unduh Template LM & TP
+                </button>
+                <label class="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition cursor-pointer inline-flex items-center">
+                  <i class="fa-solid fa-file-import mr-1"></i> Impor LM & TP Excel
+                  <input type="file" accept=".xlsx,.xls,.csv" onchange="importTemplateTP(event)" class="hidden" />
+                </label>
+              `}
             </div>
           </div>
 
@@ -2090,7 +2202,7 @@
                 </h3>
                 <p class="text-[11px] text-slate-500 mt-0.5">Pilih LM di bawah ini untuk melihat TP-nya di panel kanan.</p>
               </div>
-              <form id="form-add-lm" class="flex gap-2">
+              <form id="form-add-lm" class="${isReadOnlyTP ? 'hidden' : 'flex'} gap-2">
                 <input name="kode_lm" placeholder="LM ${lms.length + 1}" value="LM ${lms.length + 1}" required class="w-20 px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
                 <input name="nama" placeholder="Isi Lingkup Materi..." required class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs" />
                 <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700" title="Tambah LM"><i class="fa-solid fa-plus"></i></button>
@@ -2109,10 +2221,12 @@
                         </div>
                         <div class="font-semibold ${isSelected ? 'text-slate-900' : 'text-slate-700'} leading-snug">${escapeHtml(lm.nama)}</div>
                       </div>
+                      ${isReadOnlyTP ? '' : `
                       <div class="flex items-center gap-1 shrink-0">
                         <button type="button" onclick="event.stopPropagation(); editLM('${lm.id}')" class="text-amber-600 hover:text-amber-700 p-1.5" title="Edit LM"><i class="fa-solid fa-pen"></i></button>
                         <button type="button" onclick="event.stopPropagation(); deleteLM('${lm.id}')" class="text-rose-500 hover:text-rose-700 p-1.5" title="Hapus LM"><i class="fa-solid fa-trash"></i></button>
                       </div>
+                      `}
                     </div>
                   `;
                 }).join('')}
@@ -2132,7 +2246,7 @@
                 <span class="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold text-[11px] self-start sm:self-auto">${tps.length} TP</span>
               </div>
 
-              <form id="form-add-tp" class="space-y-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
+              <form id="form-add-tp" class="${isReadOnlyTP ? 'hidden' : 'block'} space-y-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
                 <input type="hidden" name="lm_id" value="${activeLM ? activeLM.id : ''}" />
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input name="kode_tp" placeholder="TP.${nextTpNumber}" value="TP.${nextTpNumber}" required class="w-full sm:w-24 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
@@ -2149,10 +2263,12 @@
                       <span class="inline-block px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mb-1">TP.${idx + 1}</span>
                       <p class="text-slate-700 leading-relaxed">${escapeHtml(tp.deskripsi)}</p>
                     </div>
+                    ${isReadOnlyTP ? '' : `
                     <div class="flex items-center gap-1 shrink-0">
                       <button type="button" onclick="editTP('${tp.id}')" class="text-amber-600 hover:text-amber-700 p-1.5" title="Edit TP"><i class="fa-solid fa-pen"></i></button>
                       <button type="button" onclick="deleteTP('${tp.id}')" class="text-rose-500 hover:text-rose-700 p-1.5" title="Hapus TP"><i class="fa-solid fa-trash"></i></button>
                     </div>
+                    `}
                   </div>
                 `).join('')}
               </div>
@@ -2457,6 +2573,7 @@
       const datum = await DB.get('datum', `DAT_${pid}`) || {};
       const kktpKey = filterAgama ? 'PAI' : mapelKode;
       const kktp = datum.kktp?.[kktpKey] ?? 70;
+      const isReadOnlyMapel = !isGuruAgamaMode() && (mapelKode.startsWith('AGAMA_') || mapelKode === 'PJOK');
 
       const lms = (await DB.getAll('lingkup_materi', pid)).filter(x => x.mapel_kode === mapelKode);
       const rawTps = (await DB.getAll('tujuan_pembelajaran', pid)).filter(x => x.mapel_kode === mapelKode);
@@ -2504,18 +2621,24 @@
             </div>
             <div class="flex flex-wrap gap-2">
               <button onclick="SELECTED_TP_MAPEL='${mapelKode}'; SELECTED_LM_ID=''; navigate('tp');" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
-                <i class="fa-solid fa-list-check mr-1"></i> Atur TP / LM (${tps.length} TP, ${lms.length} LM)
+                <i class="fa-solid fa-list-check mr-1"></i> ${isReadOnlyMapel ? 'Lihat' : 'Atur'} TP / LM (${tps.length} TP, ${lms.length} LM)
               </button>
-              <button onclick="downloadTemplateNilaiMapel('${mapelKode}', '${escapeHtml(mapelNama)}', '${filterAgama || ''}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition">
-                <i class="fa-solid fa-file-excel mr-1"></i> Unduh Template Excel (${tps.length} TP)
-              </button>
-              <label class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition cursor-pointer inline-flex items-center">
-                <i class="fa-solid fa-file-import mr-1"></i> Impor Nilai Excel
-                <input type="file" accept=".xlsx,.xls,.csv" onchange="importTemplateNilaiMapel(event, '${mapelKode}', '${filterAgama || ''}')" class="hidden" />
-              </label>
-              <button onclick="regenerateAllDesc('${mapelKode}', '${filterAgama || ''}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs">
-                <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Generate Semua Deskripsi Otomatis
-              </button>
+              ${isReadOnlyMapel ? `
+                <span class="px-3.5 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5">
+                  <i class="fa-solid fa-lock"></i> Mode Lihat Saja (Dikelola Guru Mapel)
+                </span>
+              ` : `
+                <button onclick="downloadTemplateNilaiMapel('${mapelKode}', '${escapeHtml(mapelNama)}', '${filterAgama || ''}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition">
+                  <i class="fa-solid fa-file-excel mr-1"></i> Unduh Template Excel (${tps.length} TP)
+                </button>
+                <label class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition cursor-pointer inline-flex items-center">
+                  <i class="fa-solid fa-file-import mr-1"></i> Impor Nilai Excel
+                  <input type="file" accept=".xlsx,.xls,.csv" onchange="importTemplateNilaiMapel(event, '${mapelKode}', '${filterAgama || ''}')" class="hidden" />
+                </label>
+                <button onclick="regenerateAllDesc('${mapelKode}', '${filterAgama || ''}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs">
+                  <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Generate Semua Deskripsi Otomatis
+                </button>
+              `}
             </div>
           </div>
 
@@ -2587,16 +2710,16 @@
                         ${tps.map(tp => {
                           const v = fRec[tp.id] ?? '';
                           const low = v !== '' && Number(v) < kktp ? 'cell-below-kktp' : '';
-                          return `<td class="p-1 border-r border-slate-200"><input type="number" min="0" max="100" value="${v}" onchange="handleGradeChange('${mapelKode}', '${s.id}', 'FORM', '${tp.id}', this.value)" class="cell-input ${low}" /></td>`;
+                          return `<td class="p-1 border-r border-slate-200"><input type="number" min="0" max="100" value="${v}" ${isReadOnlyMapel ? 'disabled' : `onchange="handleGradeChange('${mapelKode}', '${s.id}', 'FORM', '${tp.id}', this.value)"`} class="cell-input ${low} ${isReadOnlyMapel ? 'bg-slate-50 cursor-not-allowed' : ''}" /></td>`;
                         }).join('')}
                         ${tps.length > 0 ? `<td id="avg-form-${s.id}" class="px-2 py-2 border-r border-slate-200 text-center font-bold bg-blue-50/50 text-blue-800">${avgForm !== null ? avgForm.toFixed(1) : '-'}</td>` : ''}
 
                         <td class="p-1 border-r border-slate-200">
-                          <input type="number" min="0" max="100" value="${aslmSingleVal}" onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASLM', 'SINGLE_ASLM', this.value)" class="cell-input ${aslmSingleVal !== '' && Number(aslmSingleVal) < kktp ? 'cell-below-kktp' : ''}" />
+                          <input type="number" min="0" max="100" value="${aslmSingleVal}" ${isReadOnlyMapel ? 'disabled' : `onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASLM', 'SINGLE_ASLM', this.value)"`} class="cell-input ${aslmSingleVal !== '' && Number(aslmSingleVal) < kktp ? 'cell-below-kktp' : ''} ${isReadOnlyMapel ? 'bg-slate-50 cursor-not-allowed' : ''}" />
                         </td>
 
                         <td class="p-1 border-r border-slate-200">
-                          <input type="number" min="0" max="100" value="${aRec}" onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASAS', null, this.value)" class="cell-input ${aRec !== '' && Number(aRec) < kktp ? 'cell-below-kktp' : ''}" />
+                          <input type="number" min="0" max="100" value="${aRec}" ${isReadOnlyMapel ? 'disabled' : `onchange="handleGradeChange('${mapelKode}', '${s.id}', 'ASAS', null, this.value)"`} class="cell-input ${aRec !== '' && Number(aRec) < kktp ? 'cell-below-kktp' : ''} ${isReadOnlyMapel ? 'bg-slate-50 cursor-not-allowed' : ''}" />
                         </td>
 
                         <td id="final-${s.id}" class="px-2 py-2 border-r border-slate-200 text-center font-extrabold text-sm ${finalScore !== null && finalScore < kktp ? 'text-rose-600 bg-rose-50' : 'text-emerald-700 bg-emerald-50/60'}">
@@ -2604,7 +2727,7 @@
                         </td>
 
                         <td class="p-1.5">
-                          <textarea id="desc-${s.id}" rows="2" onchange="handleDescChange('${mapelKode}', '${s.id}', this.value)" class="w-full text-[11px] leading-snug p-1.5 rounded-lg border border-slate-200 focus:border-blue-500 focus:outline-none resize-y">${escapeHtml(autoDesc)}</textarea>
+                          <textarea id="desc-${s.id}" rows="2" ${isReadOnlyMapel ? 'disabled' : `onchange="handleDescChange('${mapelKode}', '${s.id}', this.value)"`} class="w-full text-[11px] leading-snug p-1.5 rounded-lg border border-slate-200 focus:border-blue-500 focus:outline-none resize-y ${isReadOnlyMapel ? 'bg-slate-50 text-slate-600 cursor-not-allowed' : ''}">${escapeHtml(autoDesc)}</textarea>
                         </td>
                       </tr>
                     `;
@@ -6302,7 +6425,65 @@
      */
     const GURU_REGISTRY_KEY = `ERAPOR_GURU_PENGAMPU_LIST_${SCHOOL_TENANT_ID}`;
     const ADMIN_PASS_KEY = `ERAPOR_ADMIN_PASSWORD_${SCHOOL_TENANT_ID}`;
+    const TAHUN_LIST_KEY = `ERAPOR_TAHUN_LIST_${SCHOOL_TENANT_ID}`;
     let IS_ADMIN_UNLOCKED = false;
+
+    function getTahunPelajaranList() {
+      try {
+        const raw = localStorage.getItem(TAHUN_LIST_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const migrated = parsed.filter(t => t !== '2025/2026');
+            if (!migrated.includes('2026/2027')) migrated.unshift('2026/2027');
+            if (!migrated.includes('2027/2028')) migrated.push('2027/2028');
+            if (JSON.stringify(migrated) !== JSON.stringify(parsed)) {
+              localStorage.setItem(TAHUN_LIST_KEY, JSON.stringify(migrated));
+            }
+            return migrated;
+          }
+        }
+      } catch (e) {}
+      const defaults = ['2026/2027', '2027/2028'];
+      localStorage.setItem(TAHUN_LIST_KEY, JSON.stringify(defaults));
+      return defaults;
+    }
+
+    function saveTahunPelajaranList(list) {
+      localStorage.setItem(TAHUN_LIST_KEY, JSON.stringify(list));
+      if (window.CloudSync?.enabled) {
+        window.CloudSync.pushMeta(SCHOOL_TENANT_ID, { tahun_list: list }).catch(() => {});
+      }
+    }
+
+    function populateLoginTahunSelect() {
+      const sel = document.getElementById('login-tahun-select');
+      if (!sel) return;
+      const list = getTahunPelajaranList();
+      sel.innerHTML = list.map(t => `<option value="${escapeHtml(t)}" ${t === ACTIVE_TAHUN_LABEL ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('');
+    }
+
+    function renderAdminTahunList() {
+      const box = document.getElementById('admin-tahun-list');
+      if (!box) return;
+      const list = getTahunPelajaranList();
+      box.innerHTML = list.map(t => `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold text-[11px] border border-slate-200">
+          ${escapeHtml(t)}
+          ${list.length > 1 ? `<button type="button" onclick="deleteTahunPelajaran('${escapeHtml(t)}')" class="text-rose-500 hover:text-rose-700" title="Hapus"><i class="fa-solid fa-xmark"></i></button>` : ''}
+        </span>
+      `).join('');
+    }
+
+    function deleteTahunPelajaran(tahun) {
+      const list = getTahunPelajaranList().filter(t => t !== tahun);
+      if (list.length === 0) return;
+      saveTahunPelajaranList(list);
+      if (ACTIVE_TAHUN_LABEL === tahun) ACTIVE_TAHUN_LABEL = list[0];
+      renderAdminTahunList();
+      populateLoginTahunSelect();
+      showToast(`Tahun pelajaran ${tahun} dihapus.`);
+    }
 
     function getAdminPassword() {
       return localStorage.getItem(ADMIN_PASS_KEY) || 'admin123';
@@ -6343,6 +6524,7 @@
         adminPage.classList.add('flex');
       }
       renderAdminGuruList();
+      renderAdminTahunList();
     }
 
     function exitAdminPage() {
@@ -6466,19 +6648,25 @@
         }
       }
 
-      const allPeriods = await DB.getAll('tahun_pelajaran');
-      for (const p of allPeriods) {
-        p.is_aktif = (p.id === targetPeriod.id);
-        await DB.put('tahun_pelajaran', p);
-      }
       ACTIVE_PERIOD_ID = targetPeriod.id;
-      await syncSiswaAcrossSemesters(ACTIVE_PERIOD_ID);
-      showToast(`Aktif: Semester ${targetSem === '2' ? '2 (Genap)' : '1 (Ganjil)'}`);
+      showToast(`Beralih ke Semester ${targetSem} (${targetSem === '2' ? 'Genap' : 'Ganjil'})`);
+      await navigate(CURRENT_ROUTE);
+    }
+
+    async function switchClassAsGuruMapel(targetClassKey) {
+      if (!targetClassKey) return;
+      ACTIVE_CLASS_KEY = targetClassKey;
+      const kelasLabel = getKelasLabelFromKey(targetClassKey);
+      await ensureDefaultPeriod(targetClassKey, null, kelasLabel);
+      showToast(`Beralih ke Kelas ${kelasLabel}`);
       await navigate(CURRENT_ROUTE);
     }
 
     function logoutToLoginGate() {
       IS_ADMIN_UNLOCKED = false;
+      CURRENT_USER_ROLE = 'GURU_KELAS';
+      CURRENT_AGAMA_SCOPE = 'ALL';
+      CURRENT_GURU_LOGIN_NAME = '';
       const passGuru = document.getElementById('login-guru-password');
       if (passGuru) passGuru.value = '';
       document.getElementById('app-shell')?.classList.add('hidden');
@@ -6507,6 +6695,7 @@
         tabGuru.className = 'py-2 rounded-lg bg-white text-blue-700 shadow-xs transition';
         tabAdmin.className = 'py-2 rounded-lg text-slate-500 hover:text-slate-800 transition';
         populateLoginGuruSelect();
+        populateLoginTahunSelect();
       }
     }
 
@@ -6559,7 +6748,9 @@
     window.cancelEditGuruPengampu = cancelEditGuruPengampu;
     window.deleteGuruPengampu = deleteGuruPengampu;
     window.switchSemesterDirect = switchSemesterDirect;
+    window.switchClassAsGuruMapel = switchClassAsGuruMapel;
     window.logoutToLoginGate = logoutToLoginGate;
+    window.deleteTahunPelajaran = deleteTahunPelajaran;
 
     /**
      * ============================================================================
@@ -6580,10 +6771,13 @@
 
         getGuruPengampuList(sek?.guru_nama, sek?.kelas);
         populateLoginGuruSelect();
+        populateLoginTahunSelect();
 
         document.getElementById('form-login-guru').onsubmit = async (e) => {
           e.preventDefault();
           const sel = document.getElementById('login-guru-select');
+          const selTahun = document.getElementById('login-tahun-select');
+          if (selTahun?.value) ACTIVE_TAHUN_LABEL = selTahun.value;
           const inputPassGuru = document.getElementById('login-guru-password')?.value || '';
           const guru = getGuruPengampuList().find(g => g.id === sel?.value);
           if (!guru) {
@@ -6596,6 +6790,24 @@
             return;
           }
           if (guru) {
+            const agamaScope = getAgamaScopeFromKelasLabel(guru.kelas);
+            CURRENT_GURU_LOGIN_NAME = guru.nama;
+
+            if (agamaScope) {
+              CURRENT_USER_ROLE = 'GURU_AGAMA';
+              CURRENT_AGAMA_SCOPE = agamaScope;
+              await ensureDefaultPeriod(ACTIVE_CLASS_KEY || 'K1', null, getKelasLabelFromKey(ACTIVE_CLASS_KEY || 'K1'));
+              document.getElementById('login-gate').classList.add('hidden');
+              document.getElementById('app-shell').classList.remove('hidden');
+              document.getElementById('app-shell').classList.add('flex');
+              const startRoute = agamaScope === 'Kristen' ? 'nilai_agama_kristen' : (agamaScope === 'Katolik' ? 'nilai_agama_katolik' : 'nilai_agama_islam');
+              await navigate(startRoute);
+              showToast(`Selamat datang Guru Agama: ${guru.nama}`);
+              return;
+            }
+
+            CURRENT_USER_ROLE = 'GURU_KELAS';
+            CURRENT_AGAMA_SCOPE = 'ALL';
             const classKey = getClassKeyFromLabel(guru.kelas);
             await ensureDefaultPeriod(classKey, guru.nama, guru.kelas);
 
@@ -6681,6 +6893,23 @@
           }
           document.getElementById('admin-new-password').value = '';
           showToast('Password Admin berhasil diperbarui!');
+        };
+
+        document.getElementById('form-admin-add-tahun').onsubmit = (e) => {
+          e.preventDefault();
+          if (!IS_ADMIN_UNLOCKED) return;
+          const input = document.getElementById('admin-input-tahun-baru');
+          const val = (input?.value || '').trim();
+          if (!val) return;
+          const list = getTahunPelajaranList();
+          if (!list.includes(val)) {
+            list.push(val);
+            saveTahunPelajaranList(list);
+          }
+          input.value = '';
+          renderAdminTahunList();
+          populateLoginTahunSelect();
+          showToast(`Tahun pelajaran ${val} ditambahkan!`);
         };
       } catch (err) {
         console.error(err);
